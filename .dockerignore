@@ -1,0 +1,61 @@
+# Контекст збірки: у образ не повинні потрапляти секрети, локальні БД і сміття.
+# Зверни увагу: .env навмисне виключено — секрети передаються через env_file/mount.
+
+# Git та IDE
+.git
+.gitignore
+.gitattributes
+.github
+.idea
+.vscode
+
+# Секрети і локальні налаштування
+.env
+.env.local
+.env.production
+*.secret
+deploy/*.env.new
+deploy/*.local.*
+
+# Віртуальні середовища та кеші Python
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# База даних і логи (у контейнері це том ./data)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+data/
+logs/
+*.log
+cache/
+
+# Артефакти самоперевірок і тимчасові файли
+_selftest*
+_*report.txt
+_*done.txt
+_*out.txt
+_*err.txt
+zz_*
+_tmp_*
+*.orig
+*.rej
+*.patch
+
+# Архіви деплою
+*.tar
+*.tar.gz
+
+# Docs (не потрібні в образі)
+README.md
+DEPLOY.md
+CHANGELOG.md
+LICENSE

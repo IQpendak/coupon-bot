@@ -1,0 +1,56 @@
+# Coupon Bot — запуск у Docker (варіант без root-доступу на хості).
+#
+#   cp .env.example .env && nano .env      # секрети лиш тут
+#   APP_UID=$(id -u) APP_GID=$(id -g) docker compose build
+#   docker compose up -d
+#
+# Перевірка:  docker compose ps            (STATUS має бути "Up (healthy)")
+# Логи:       docker compose logs -f --tail=100
+# Оновлення:  git archive + docker compose build && docker compose up -d
+#
+# APP_UID/APP_GID — щоб контейнерний користувач збігався з хостовим і том
+# ./data залишався записуваним без chmod.
+
+name: coupon-bot
+
+services:
+  bot:
+    build:
+      context: .
+      args:
+        APP_UID: "${APP_UID:-1000}"
+        APP_GID: "${APP_GID:-1000}"
+    image: coupon-bot:latest
+    container_name: coupon-bot
+    # перезапуск після перезавантаження сервера та після падіння процесу
+    restart: unless-stopped
+
+    # секрети з .env; вони ж доступні compose для підстановки змінних
+    env_file:
+      - .env
+
+    environment:
+      TZ: "${TZ:-Europe/Kyiv}"
+      # БД завжди у томі, навіть якщо в .env залишився відносний шлях
+      DATABASE_URL: sqlite+aiosqlite:////app/data/coupon_bot.db
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      # sqlite + WAL переживають перебудову образу
+      - ./data:/app/data
+
+    tmpfs:
+      - /tmp
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    security_opt:
+      - no-new-privileges:true
+
+    # бот легковий: ліміти лише захищають сервер від витоків
+    mem_limit: 512m
+    cpus: 1.0

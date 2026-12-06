@@ -9,6 +9,8 @@
 .env*       text eol=lf
 *.yml       text eol=lf
 *.yaml      text eol=lf
+Dockerfile      text eol=lf
+.dockerignore   text eol=lf
 
 # PowerShell-скрипти — CRLF (PowerShell 5.1 так звик)
 *.ps1       text eol=crlf

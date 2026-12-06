@@ -20,6 +20,8 @@ env/
 *.db-wal
 *.sqlite3
 database/*.db
+# каталог із томом для контейнера (docker-compose mounts ./data -> /app/data)
+data/
 
 # --- Logs / cache ---
 logs/
