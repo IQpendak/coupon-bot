@@ -88,6 +88,42 @@ if [ ! -f "${APP_DIR}/.env" ]; then
 else
   echo "    .env уже є — не чіпаю"
 fi
+
+# Секрети можна привезти файлом поза git: scp ~/server.env на сервер — скрипт
+# перенесе непорожні ключі в .env (значення з server.env мають пріоритет).
+ENV_SRC="${ENV_SRC:-$HOME/server.env}"
+if [ -f "${ENV_SRC}" ]; then
+  echo "    переносю значення з ${ENV_SRC}"
+  run python3 - "${APP_DIR}/.env" "${ENV_SRC}" <<'PY'
+import pathlib
+import sys
+
+target, source = map(pathlib.Path, sys.argv[1:3])
+lines = target.read_text(encoding="utf-8").splitlines()
+
+updates: dict[str, str] = {}
+for raw in source.read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, _, value = line.partition("=")
+    key, value = key.strip(), value.strip().strip('"').strip("'")
+    if key and value:
+        updates[key] = value
+
+merged, seen = [], set()
+for line in lines:
+    key = line.split("=", 1)[0].strip()
+    if key in updates:
+        merged.append(f"{key}={updates[key]}")
+        seen.add(key)
+    else:
+        merged.append(line)
+merged += [f"{key}={value}" for key, value in updates.items() if key not in seen]
+target.write_text("\n".join(merged) + "\n", encoding="utf-8")
+print(f"    перенесено ключів: {len(updates)} (оновлено наявних: {len(seen)})")
+PY
+fi
 run chmod 600 "${APP_DIR}/.env"
 
 echo "==> Права"
@@ -113,18 +149,43 @@ if [ "${FAILED}" -ne 0 ] && [ "${DRY_RUN}" != "1" ]; then
   exit 1
 fi
 
+# Сервіс із плейсхолдером у BOT_TOKEN лише крутиться в crash-loop, тому старт
+# робимо лише коли токен схожий на справжній (<digits>:<30+ символів>).
+TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"[:space:]')"
+looks_real=1
+if ! printf '%s' "${TOKEN}" | grep -Eq '^[0-9]{6,}:[A-Za-z0-9_-]{30,}$'; then
+  looks_real=0
+fi
+if printf '%s' "${TOKEN}" | grep -Eq '0{8}|x{6,}|X{6,}|your|placeholder|sample|changeme'; then
+  looks_real=0
+fi
+
 echo "==> Запуск сервісу"
 run rm -f "${APP_DIR}/_db_report.txt" "${APP_DIR}/_svc_report.txt" \
   "${APP_DIR}/_ui_report.txt" "${APP_DIR}/_admin_report.txt"
-run systemctl enable --now "${SERVICE}"
-if [ "${DRY_RUN}" != "1" ]; then
-  sleep 3
-  systemctl --no-pager -l status "${SERVICE}" || true
+
+if [ "${DRY_RUN}" = "1" ] || [ "${looks_real}" = "1" ]; then
+  run systemctl enable --now "${SERVICE}"
+  if [ "${DRY_RUN}" != "1" ]; then
+    sleep 3
+    systemctl --no-pager -l status "${SERVICE}" || true
+  fi
+else
+  run systemctl enable "${SERVICE}"
+  echo "    !!! BOT_TOKEN у ${APP_DIR}/.env не схожий на справжній -> сервіс увімкнено, але не запущено"
+  echo "    !!! заповни .env і виконай: sudo systemctl restart ${SERVICE}"
 fi
 
 echo
-echo "Готово. Дальші кроки:"
-echo "  1) заповни секрети:      sudo nano ${APP_DIR}/.env"
-echo "  2) sudo systemctl restart ${SERVICE}"
-echo "  3) логи:                 journalctl -u ${SERVICE} -f"
-echo "  4) увімкни Telegram Stars у @BotFather, інакше send_invoice не спрацює"
+if [ "${looks_real}" = "1" ]; then
+  echo "Готово. Сервіс запущено. Далі:"
+  echo "  1) логи:                 journalctl -u ${SERVICE} -f"
+  echo "  2) оновлення:            sudo /usr/local/bin/coupon-bot-update ~/coupon-bot.tar"
+  echo "  3) увімкни Telegram Stars у @BotFather, інакше send_invoice не спрацює"
+else
+  echo "Готово. Дальші кроки:"
+  echo "  1) заповни секрети:      sudo nano ${APP_DIR}/.env   (або scp ~/server.env і повтори скрипт)"
+  echo "  2) sudo systemctl restart ${SERVICE}"
+  echo "  3) логи:                 journalctl -u ${SERVICE} -f"
+  echo "  4) увімкни Telegram Stars у @BotFather, інакше send_invoice не спрацює"
+fi

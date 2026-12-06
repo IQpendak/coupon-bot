@@ -64,6 +64,43 @@ if [ ! -f "${APP}/.env" ]; then
   run cp "${APP}/.env.example" "${APP}/.env"
   echo "    !!! ${APP}/.env створено з .env.example — заповни секрети"
 fi
+
+# Секрети можна покласти у ~/server.env (поза git) — скрипт перенесе непорожні
+# ключі в .env. Зручно для `-WithEnv`-подібних оновлень без ручного nano.
+ENV_SRC="${ENV_SRC:-$HOME/server.env}"
+if [ -f "${ENV_SRC}" ]; then
+  echo "    переносю значення з ${ENV_SRC}"
+  run python3 - "${APP}/.env" "${ENV_SRC}" <<'PY'
+import pathlib
+import sys
+
+target, source = map(pathlib.Path, sys.argv[1:3])
+lines = target.read_text(encoding="utf-8").splitlines()
+
+updates: dict[str, str] = {}
+for raw in source.read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, _, value = line.partition("=")
+    key, value = key.strip(), value.strip().strip('"').strip("'")
+    if key and value:
+        updates[key] = value
+
+merged, seen = [], set()
+for line in lines:
+    key = line.split("=", 1)[0].strip()
+    if key in updates:
+        merged.append(f"{key}={updates[key]}")
+        seen.add(key)
+    else:
+        merged.append(line)
+merged += [f"{key}={value}" for key, value in updates.items() if key not in seen]
+target.write_text("\n".join(merged) + "\n", encoding="utf-8")
+print(f"    перенесено ключів: {len(updates)} (оновлено наявних: {len(seen)})")
+PY
+fi
+
 run chmod 600 "${APP}/.env"
 run chown -R "${U}:${U}" "${APP}" "${LOG_DIR}"
 

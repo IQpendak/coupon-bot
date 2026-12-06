@@ -228,6 +228,19 @@ sudo chmod 440 /etc/sudoers.d/coupon-bot-deploy && sudo visudo -c -f /etc/sudoer
 Якщо `git archive` архівує лише закомічений стан, то правки «в робочому дереві»
 на сервер не потраплять — спершу `git commit`.
 
+Обидва скрипти (`setup_server.sh` і `update.sh`) підхоплюють і секрети: якщо в
+домашньому каталозі є `~/server.env` (поза git), непорожні ключі з нього
+переносяться в `/opt/coupon-bot/.env`, тому `nano` на сервері не потрібен:
+
+```powershell
+scp -i "$env:USERPROFILE\.ssh\discount_bot_deploy" server.env green128@192.168.0.103:
+.\deploy\deploy.ps1 -FirstInstall
+```
+
+Якщо `BOT_TOKEN` у `.env` — плейсхолдер, `setup_server.sh` увімкне сервіс
+(`systemctl enable`), але **не запустить**, щоб не крутити crash-loop: достатньо
+заповнити `.env` і зробити `sudo systemctl restart coupon-bot`.
+
 ### 10.4 Ключі й доступ
 
 `deploy.ps1` типово використовує `~/.ssh/discount_bot_deploy` (той самий ключ,
