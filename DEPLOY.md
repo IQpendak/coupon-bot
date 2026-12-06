@@ -281,6 +281,16 @@ docker compose up -d
 docker compose ps             # STATUS: Up (healthy)
 ```
 
+Секрети можна не вводити вручну: тримай локально файл `server.env` (він у
+`.gitignore`) з потрібними ключами, відправ на сервер і скрипт перенесе
+непорожні значення в `.env`:
+
+```powershell
+scp -i "$env:USERPROFILE\.ssh\discount_bot_deploy" server.env green128@192.168.0.103:
+ssh  -i "$env:USERPROFILE\.ssh\discount_bot_deploy" green128@192.168.0.103 "cd ~/coupon-bot && bash deploy/docker-deploy.sh ~/coupon-bot.tar"
+# або інший файл: ENV_SRC=~/prod.env bash deploy/docker-deploy.sh ~/coupon-bot.tar
+```
+
 Самоперевірки всередині образу (інтернет і креденшели не потрібні). Важливо
 перевизначити `ADMIN_IDS` і `DATABASE_URL`, щоб тести не читали робочий `.env`
 і не писали у робочу базу:

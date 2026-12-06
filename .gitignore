@@ -13,6 +13,10 @@ env/
 .env
 .env.local
 *.secret
+# локальний файл із робочими секретами для сервера: scp на ~/server.env,
+# deploy/docker-deploy.sh перенесе непорожні ключі в .env на сервері
+server.env
+deploy/server.env
 
 # --- Database (SQLite + WAL) ---
 *.db
