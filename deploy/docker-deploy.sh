@@ -48,6 +48,12 @@ fi
 chmod 600 "${APP_DIR}/.env"
 mkdir -p "${APP_DIR}/data"
 
+# RESET_DB=1 bash docker-deploy.sh — чиста початкова база (напр. після тестового запуску)
+if [ "${RESET_DB:-0}" = "1" ]; then
+  echo "    !!! RESET_DB=1 -> видаляю ${APP_DIR}/data/*.db*"
+  rm -f "${APP_DIR}"/data/*.db "${APP_DIR}"/data/*.db-shm "${APP_DIR}"/data/*.db-wal
+fi
+
 command -v docker >/dev/null 2>&1 || { echo "    !!! docker не знайдено" >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "    !!! немає плагіна 'docker compose' (v2)" >&2; exit 1; }
 
@@ -55,9 +61,16 @@ echo "[4/6] збірка образу (UID=$(id -u), GID=$(id -g))"
 APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose build
 
 echo "[5/6] самоперевірки в контейнері (працюють без інтернету і секретів)"
+# Самоперевірки мають детерміноване середовище: власні тестові BOT_TOKEN/ADMIN_IDS
+# та окрему БД, щоб не читати ADMIN_IDS з робочого .env і не писати в робочу базу.
+CHECK_ENV=(
+  -e "BOT_TOKEN=123456789:SELFTEST-0000000000000000000000000"
+  -e "ADMIN_IDS=11111"
+  -e "DATABASE_URL=sqlite+aiosqlite:///./_selftest_deploy.db"
+)
 checks_failed=0
 for check in check_db.py check_services.py check_ui.py check_admin.py; do
-  if docker compose run --rm --no-deps bot "python" "${check}" >/tmp/coupon-bot-check.log 2>&1; then
+  if docker compose run --rm --no-deps "${CHECK_ENV[@]}" bot "python" "${check}" >/tmp/coupon-bot-check.log 2>&1; then
     echo "    [OK]   ${check} ($(grep -c '\[OK\]' /tmp/coupon-bot-check.log || true) перевірок)"
   else
     checks_failed=$((checks_failed + 1))
