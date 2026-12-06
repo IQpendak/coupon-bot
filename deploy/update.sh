@@ -66,11 +66,15 @@ if [ ! -f "${APP}/.env" ]; then
 fi
 
 # Секрети можна покласти у ~/server.env (поза git) — скрипт перенесе непорожні
-# ключі в .env. Під sudo $HOME вказує на /root, тому шукаємо ще й у домашній
-# папці SUDO_USER.
+# ключі в .env. Пошук: явний ENV_SRC → $HOME/server.env → домашня папка
+# SUDO_USER → каталог tar-архіву (при повторному sudo від root SUDO_USER=root).
 if [ -z "${ENV_SRC:-}" ]; then
-  for candidate in "$HOME/server.env" "/home/${SUDO_USER:-}/server.env" "/root/server.env"; do
-    if [ -f "${candidate}" ]; then
+  for candidate in \
+      "$HOME/server.env" \
+      "/home/${SUDO_USER:-}/server.env" \
+      "/root/server.env" \
+      "$(dirname -- "${TAR:-/nonexistent}")/server.env"; do
+    if [ -n "${candidate}" ] && [ -f "${candidate}" ]; then
       ENV_SRC="${candidate}"
       break
     fi

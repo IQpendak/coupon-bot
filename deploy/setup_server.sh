@@ -91,10 +91,16 @@ fi
 
 # Секрети можна привезти файлом поза git: scp ~/server.env на сервер — скрипт
 # перенесе непорожні ключі в .env (значення з server.env мають пріоритет).
-# Під sudo $HOME вказує на /root, тому шукаємо ще й у домашній папці SUDO_USER.
+# Пошук: явний ENV_SRC → $HOME/server.env → домашня папка SUDO_USER → каталог
+# самого tar-архіву. Важливо: якщо root запускає скрипт ще й через `sudo`,
+# SUDO_USER стає root, тому каталог архіву — надійний запасний варіант.
 if [ -z "${ENV_SRC:-}" ]; then
-  for candidate in "$HOME/server.env" "/home/${SUDO_USER:-}/server.env" "/root/server.env"; do
-    if [ -f "${candidate}" ]; then
+  for candidate in \
+      "$HOME/server.env" \
+      "/home/${SUDO_USER:-}/server.env" \
+      "/root/server.env" \
+      "$(dirname -- "${TAR:-/nonexistent}")/server.env"; do
+    if [ -n "${candidate}" ] && [ -f "${candidate}" ]; then
       ENV_SRC="${candidate}"
       break
     fi
@@ -173,12 +179,21 @@ fi
 
 # Сервіс із плейсхолдером у BOT_TOKEN лише крутиться в crash-loop, тому старт
 # робимо лише коли токен схожий на справжній (<digits>:<30+ символів>).
-TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"[:space:]' || true)"
+# sed, а не tr: `tr -d '"[:space:]'` сприймає клас [:space:] як набір окремих
+# символів і з'їдає двокрапку та літери a,c,e,p,s з токена.
+read_token() {
+  grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null \
+    | tail -1 \
+    | cut -d= -f2- \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+          -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+TOKEN="$(read_token || true)"
 looks_real=1
 if ! printf '%s' "${TOKEN}" | grep -Eq '^[0-9]{6,}:[A-Za-z0-9_-]{30,}$'; then
   looks_real=0
 fi
-if printf '%s' "${TOKEN}" | grep -Eq '0{8}|x{6,}|X{6,}|your|placeholder|sample|changeme'; then
+if printf '%s' "${TOKEN}" | grep -Eq '0{8}|x{6,}|X{6,}|A{10,}|your|placeholder|sample|changeme'; then
   looks_real=0
 fi
 

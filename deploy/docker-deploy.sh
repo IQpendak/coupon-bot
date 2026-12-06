@@ -50,8 +50,21 @@ mkdir -p "${APP_DIR}/data"
 
 # Секрети можна привезти файлом поза git: scp ~/server.env на сервер і скрипт
 # перенесе непорожні ключі в .env (значення з server.env мають пріоритет).
-ENV_SRC="${ENV_SRC:-$HOME/server.env}"
-if [ -f "${ENV_SRC}" ]; then
+# Пошук: явний ENV_SRC → $HOME/server.env → домашня папка SUDO_USER → каталог
+# tar-архіву.
+if [ -z "${ENV_SRC:-}" ]; then
+  for candidate in \
+      "$HOME/server.env" \
+      "/home/${SUDO_USER:-}/server.env" \
+      "/root/server.env" \
+      "$(dirname -- "${TAR:-/nonexistent}")/server.env"; do
+    if [ -n "${candidate}" ] && [ -f "${candidate}" ]; then
+      ENV_SRC="${candidate}"
+      break
+    fi
+  done
+fi
+if [ -f "${ENV_SRC:-/nonexistent}" ]; then
   echo "    переносю значення з ${ENV_SRC}"
   python3 - "${APP_DIR}/.env" "${ENV_SRC}" <<'PY'
 import pathlib
@@ -119,15 +132,24 @@ if [ "${checks_failed}" -ne 0 ]; then
   exit 1
 fi
 
-# BOT_TOKEN у .env — без нього бот не стартує, тому не crash-имо контейнер
-TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"[:space:]' || true)"
+# BOT_TOKEN у .env — без нього бот не стартує, тому не crash-имо контейнер.
+# sed, а не tr: `tr -d '"[:space:]'` сприймає [:space:] як набір окремих
+# символів і знищує двокрапку та літери a,c,e,p,s з токена.
+read_token() {
+  grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null \
+    | tail -1 \
+    | cut -d= -f2- \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+          -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+TOKEN="$(read_token || true)"
 looks_real=1
 # формальна форма: "<digits>:<30+ символів>"
 if ! printf '%s' "${TOKEN}" | grep -Eq '^[0-9]{6,}:[A-Za-z0-9_-]{30,}$'; then
   looks_real=0
 fi
 # відверті плейсхолдери з .env.example: 1234567890:AAH000…, xxx…, your_token_here
-if printf '%s' "${TOKEN}" | grep -Eq '0{8}|x{6,}|X{6,}|your|placeholder|sample|changeme'; then
+if printf '%s' "${TOKEN}" | grep -Eq '0{8}|x{6,}|X{6,}|A{10,}|your|placeholder|sample|changeme'; then
   looks_real=0
 fi
 
