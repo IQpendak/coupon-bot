@@ -4,6 +4,27 @@
 [Keep a Changelog](https://keepachangelog.com/uk/1.1.0/),
 проєкт дотримується [Semantic Versioning](https://semver.org/lang/uk/).
 
+## [Unreleased]
+
+### Added
+
+- **Деплой однією командою** — `deploy/setup_server.sh` (перше встановлення:
+  пакети → сервісний користувач → код → venv → залежності → `.env` → права →
+  systemd → 4 самоперевірки → запуск), `deploy/update.sh` (як
+  `/usr/local/bin/coupon-bot-update` з NOPASSWD-sudoers) і `deploy/deploy.ps1`
+  (Windows: `git archive HEAD` → `scp` → `sudo coupon-bot-update` → статус).
+  Скрипти ідемпотентні, підтримують `DRY_RUN=1`, авто-визначають passwordless
+  sudo і мають безпечний фолбек `sudo -S`.
+- **Docker-варіант без root** — `Dockerfile` (`python:3.12-slim`, non-root з
+  UID/GID хоста, `HEALTHCHECK` через `getMe`), `docker-compose.yml` (том
+  `./data:/app/data`, `restart: unless-stopped`, `env_file: .env`, логи 3×10 МБ,
+  `no-new-privileges`, 512 МБ / 1 CPU), `.dockerignore` (`.env` і БД не в образі)
+  та `deploy/docker-deploy.sh` (розпакування → `.env` → build → 4 самоперевірки
+  в контейнері → запуск; `RESET_DB=1` для чистої бази; запуск відкладається, якщо
+  `BOT_TOKEN` схожий на плейсхолдер).
+- **Розділ 11 у `DEPLOY.md`** — Docker: встановлення, щоденні команди, оновлення,
+  бекап тому і таблиця «systemd чи Docker».
+
 ## [0.1.0] — 2026-12-06
 
 Перший робочий реліз: бот повністю функціональний «від Admitad до оплати».

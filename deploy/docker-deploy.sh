@@ -85,13 +85,23 @@ fi
 
 # BOT_TOKEN у .env — без нього бот не стартує, тому не crash-имо контейнер
 TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" | tail -1 | cut -d= -f2- | tr -d '"[:space:]')"
-if [ -z "${TOKEN}" ] || [[ "${TOKEN}" == *"your"* ]] || [[ "${TOKEN}" == *"placeholder"* ]]; then
-  echo "[6/6] BOT_TOKEN не заповнено -> запуск відкладено"
+looks_real=1
+# формальна форма: "<digits>:<30+ символів>"
+if ! printf '%s' "${TOKEN}" | grep -Eq '^[0-9]{6,}:[A-Za-z0-9_-]{30,}$'; then
+  looks_real=0
+fi
+# відверті плейсхолдери з .env.example: 1234567890:AAH000…, xxx…, your_token_here
+if printf '%s' "${TOKEN}" | grep -Eq '0{8}|x{6,}|X{6,}|your|placeholder|sample|changeme'; then
+  looks_real=0
+fi
+
+if [ "${looks_real}" != "1" ]; then
+  echo "[6/6] BOT_TOKEN у .env не схожий на справжній -> запуск відкладено"
   echo
   echo "  1) nano ${APP_DIR}/.env      # BOT_TOKEN, ADMIN_IDS, ADMITAD_*, VIP_PRICE_*"
   echo "  2) docker compose up -d"
   echo "  3) docker compose logs -f --tail=100"
-  echo "DOCKER_READY (образ зібрано, перевірки пройдені)"
+  echo "DOCKER_READY (образ зібрано, перевірки пройдені, запуск не виконано)"
   exit 0
 fi
 
@@ -99,6 +109,12 @@ echo "[6/6] запуск"
 docker compose up -d
 sleep 6
 docker compose ps
+state="$(docker inspect -f '{{.State.Status}}' coupon-bot 2>/dev/null || echo unknown)"
+if [ "${state}" != "running" ]; then
+  echo "    !!! контейнер не працює (стан: ${state}) — логи:" >&2
+  docker compose logs --tail=25 >&2
+  exit 1
+fi
 echo "--- логи (останні 20 рядків) ---"
 docker compose logs --tail=20
 echo

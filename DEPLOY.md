@@ -20,6 +20,9 @@ URL, webhook і reverse-proxy — достатньо одного процесу
 > (він же ставить `python3-venv`, користувача, venv, `.env`, systemd і запускає
 > чотири самоперевірки — деталі в розділі 10). Нижче — ручний варіант, щоб було
 > зрозуміло, що саме відбувається.
+>
+> 🐳 **Якщо на сервері немає пароля sudo, але є Docker** — розділ 11: той самий код
+> запускається в контейнері з автозапуском і без root-права.
 
 ```bash
 # 1. залежності системи
@@ -189,6 +192,7 @@ gh api -X DELETE repos/IQpendak/coupon-bot/keys/172274999
 | --- | --- |
 | `deploy/setup_server.sh` | **перше** встановлення: пакети → сервісний користувач → код → venv → залежності → `.env` → права → systemd → 4 самоперевірки → запуск. Ідемпотентний, `.env`/БД не чіпає |
 | `deploy/update.sh` | **щоразове** оновлення: зупинка → розпакування tar → залежності → права → юніт → `check_db.py` → старт. Встановлюється як `/usr/local/bin/coupon-bot-update` |
+| `deploy/docker-deploy.sh` | те саме в **Docker без sudo**: розпакування → `.env` → `docker compose build` → 4 самоперевірки в контейнері → `up -d` (розділ 11) |
 | `deploy/deploy.ps1` | обгортка з Windows: `git archive HEAD` → `scp` → `sudo coupon-bot-update` → статус сервісу |
 
 ### 10.1 Перший запуск на новій машині
@@ -234,5 +238,114 @@ ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\coupon_bot_server" -C "coupon-bo
 type "$env:USERPROFILE\.ssh\coupon_bot_server.pub" | ssh green128@192.168.0.103 "cat >> ~/.ssh/authorized_keys"
 .\deploy\deploy.ps1 -KeyPath "$env:USERPROFILE\.ssh\coupon_bot_server"
 ```
+
+## 11. Варіант без root: Docker 🐳
+
+Коли це доречно: на сервері є Docker і користувач у групі `docker`, але **немає
+пароля sudo** (типово для керованих VPS, де дають лише непривілейований акаунт).
+`docker compose` дає те саме, що й systemd — автозапуск після перезавантаження,
+перезапуск при падінні, логи, — але без `/etc/systemd/system` і без root.
+
+Обидва варіанти використовують той самий код, той самий `.env` і той самий
+SQLite; перемикатися між ними можна в будь-який момент.
+
+### 11.1 Файли
+
+| Файл | Що робить |
+| --- | --- |
+| `Dockerfile` | `python:3.12-slim` → `pip install -r requirements.txt` → non-root користувач (UID/GID = хостові, build-arg `APP_UID`/`APP_GID`) → `CMD python main.py`; `HEALTHCHECK` робить `getMe` |
+| `docker-compose.yml` | образ + контейнер: `env_file: .env`, том `./data:/app/data`, `restart: unless-stopped`, логи `json-file` 3×10 МБ, `no-new-privileges`, `mem_limit: 512m`, `cpus: 1.0` |
+| `.dockerignore` | `.env`, `*.db`, `.git`, `.venv`, кеші й тимчасові файли — у образ **не** потрапляють |
+| `deploy/docker-deploy.sh` | розпакування tar → `.env` (якщо немає) → `docker compose build` → 4 самоперевірки в контейнері → запуск; `RESET_DB=1` — з чистою базою |
+
+### 11.2 Перше встановлення
+
+З Windows (те саме, що й для systemd-варіанту, лише скрипт інший):
+
+```powershell
+git archive --format=tar -o coupon-bot.tar HEAD
+scp -i "$env:USERPROFILE\.ssh\discount_bot_deploy" coupon-bot.tar green128@192.168.0.103:
+ssh  -i "$env:USERPROFILE\.ssh\discount_bot_deploy" green128@192.168.0.103 "mkdir -p ~/coupon-bot; tar -xf ~/coupon-bot.tar -C ~/coupon-bot"
+ssh  -i "$env:USERPROFILE\.ssh\discount_bot_deploy" green128@192.168.0.103 "cd ~/coupon-bot && nohup bash deploy/docker-deploy.sh ~/coupon-bot.tar > ~/deploy.log 2>&1 & sleep 5; tail -5 ~/deploy.log"
+```
+
+Вручну на сервері — прозоро, крок за кроком:
+
+```bash
+cd ~/coupon-bot
+cp .env.example .env && chmod 600 .env
+nano .env                     # BOT_TOKEN, ADMIN_IDS, ADMITAD_*, VIP_PRICE_*
+
+APP_UID=$(id -u) APP_GID=$(id -g) docker compose build
+docker compose up -d
+docker compose ps             # STATUS: Up (healthy)
+```
+
+Самоперевірки всередині образу (інтернет і креденшели не потрібні). Важливо
+перевизначити `ADMIN_IDS` і `DATABASE_URL`, щоб тести не читали робочий `.env`
+і не писали у робочу базу:
+
+```bash
+docker compose run --rm --no-deps \
+  -e BOT_TOKEN=123456789:SELFTEST-0000000000000000000000000 -e ADMIN_IDS=11111 \
+  -e DATABASE_URL=sqlite+aiosqlite:///./_selftest.db \
+  bot python check_db.py       # так само check_services.py / check_ui.py / check_admin.py
+```
+
+### 11.3 Щоденні команди
+
+```bash
+cd ~/coupon-bot
+docker compose ps                              # стан + healthy
+docker compose logs -f --tail=100              # логи
+docker compose restart                         # після правки .env
+docker compose stop ; docker compose up -d     # зупинка / старт
+docker compose down                            # видалити контейнер (дані в ./data лишаються)
+docker compose exec bot ls -l /app/data        # що всередині тому
+```
+
+### 11.4 Оновлення
+
+```powershell
+# з Windows: той самий цикл archive → scp → скрипт
+git archive --format=tar -o coupon-bot.tar HEAD
+scp -i "$env:USERPROFILE\.ssh\discount_bot_deploy" coupon-bot.tar green128@192.168.0.103:
+ssh  -i "$env:USERPROFILE\.ssh\discount_bot_deploy" green128@192.168.0.103 "cd ~/coupon-bot && bash deploy/docker-deploy.sh ~/coupon-bot.tar"
+```
+
+Образ перебудовується швидко: шар `pip install` кешується, поки не зміниться
+`requirements.txt`. `RESET_DB=1 bash deploy/docker-deploy.sh ~/coupon-bot.tar`
+— оновлення з чистою базою (купони підтягнуться з Admitad повторно).
+
+### 11.5 Особливості, про які варто знати
+
+- **Секрети не в образі.** `.env` виключено в `.dockerignore`; значення
+  потрапляють лише через `env_file` під час запуску. Образ можна викладати в
+  registry без ризику витоків.
+- **БД у томі.** `DATABASE_URL` у `docker-compose.yml` завжди
+  `sqlite+aiosqlite:////app/data/coupon_bot.db`, тому файл живе в `./data` і
+  переживає `down`, перебудову й оновлення коду. Бекап — копія цього файлу.
+- **UID/GID контейнера = UID/GID хоста** (build-arg), через що том записуваний
+  без `chmod`. Якщо змінюєте користувача — перездійте образ з потрібними
+  `APP_UID`/`APP_GID`.
+- **`healthcheck` = `getMe`.** `Up (healthy)` означає, що `BOT_TOKEN` валідний і
+  до `api.telegram.org` є доступ; `unhealthy` — одразу видно проблему в
+  `docker compose ps`.
+- **Бот не стартує з пустим `BOT_TOKEN`:** `docker-deploy.sh` збереже образ і
+  результати перевірок, але запуск відкладе й напише, що саме доповнити в `.env`.
+- **Обмеження ресурсів** (`512 МБ`, `1 CPU`) — лише захист від витоків: реально
+  бот із SQLite використовує ~120 МБ.
+
+### 11.6 Що обрати: systemd чи Docker
+
+| | systemd (розділи 2–4, 10) | Docker (цей розділ) |
+| --- | --- | --- |
+| Потрібен root/sudo | так | ні (група `docker`) |
+| Ізоляція залежностей | venv у `/opt/coupon-bot` | образ, без впливу на систему |
+| Логи | `journalctl -u coupon-bot` | `docker compose logs` |
+| Автозапуск | `systemctl enable --now` | `restart: unless-stopped` |
+| Оновлення | `deploy.ps1` → `coupon-bot-update` | `docker-deploy.sh` (або `docker compose build && up -d`) |
+| Дані | `/opt/coupon-bot/coupon_bot.db` | `~/coupon-bot/data/coupon_bot.db` |
+| Перехід на PostgreSQL | змінити `DATABASE_URL` | + сервіс `postgres` у compose |
 
 

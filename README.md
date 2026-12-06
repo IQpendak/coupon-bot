@@ -51,7 +51,10 @@ coupon_bot/
 ├── config.py                  # Settings з .env (pydantic-settings) + get_settings()
 ├── requirements.txt           # зафіксовані версії
 ├── .env.example               # шаблон змінних середовища (копіювати у .env)
-├── DEPLOY.md                  # VPS + systemd: встановлення, оновлення, бекап
+├── Dockerfile                 # образ python:3.12-slim, non-root, healthcheck через getMe
+├── docker-compose.yml         # запуск у контейнері: том ./data, лиміти, restart
+├── .dockerignore              # .env, БД і кеші не потрапляють в образ
+├── DEPLOY.md                  # VPS + systemd або Docker: встановлення, оновлення, бекап
 ├── CHANGELOG.md               # історія змін
 ├── database/
 │   ├── models.py              # User, Coupon, Payment, VipPlan, UTCDateTime
@@ -71,6 +74,7 @@ coupon_bot/
 │   ├── coupon-bot.service     # systemd-юніт з автозапуском
 │   ├── setup_server.sh        # перше встановлення на VPS (ідемпотентне)
 │   ├── update.sh              # оновлення = /usr/local/bin/coupon-bot-update
+│   ├── docker-deploy.sh       # встановлення/оновлення в Docker, БЕЗ sudo
 │   └── deploy.ps1             # деплой з Windows: git archive → scp → sudo update
 ├── .github/workflows/ci.yml   # прогон усіх самоперевірок на 3.11 і 3.12
 └── check_*.py                 # самоперевірки (без інтернету), див. нижче
@@ -262,16 +266,27 @@ upsert: нові — вставляються, наявні — оновлюют
 
 ## 🚢 Деплой
 
-Однією командою з Windows на Ubuntu/Debian-сервер:
+Два варіанти — з `sudo` і без нього (той самий код, той самий `.env`):
 
 ```powershell
+# A) systemd (потрібен sudo на сервері)
 .\deploy\deploy.ps1 -FirstInstall    # пакети → користувач → код → venv → .env → systemd → самоперевірки → запуск
 .\deploy\deploy.ps1                  # щоразове оновлення
 ```
 
+```bash
+# B) Docker — якщо sudo немає, а Docker є (користувач у групі docker)
+git archive --format=tar -o coupon-bot.tar HEAD
+scp coupon-bot.tar user@server:
+ssh user@server "mkdir -p ~/coupon-bot; tar -xf ~/coupon-bot.tar -C ~/coupon-bot"
+ssh user@server "cd ~/coupon-bot && bash deploy/docker-deploy.sh ~/coupon-bot.tar"
+docker compose ps ; docker compose logs -f --tail=100
+```
+
 Ручний шлях, `systemd`-юніт [`deploy/coupon-bot.service`](deploy/coupon-bot.service),
-бекап SQLite, перехід на PostgreSQL і налаштування доступу (deploy-ключі, sudoers) —
-у [`DEPLOY.md`](DEPLOY.md). Боту не потрібен публічний URL: він працює за довгим polling'ом.
+`Dockerfile` + [`docker-compose.yml`](docker-compose.yml), бекап SQLite, перехід на
+PostgreSQL і налаштування доступу (deploy-ключі, sudoers) — у [`DEPLOY.md`](DEPLOY.md).
+Боту не потрібен публічний URL: він працює за довгим polling'ом.
 
 ## 🗺 Дорожна карта
 
