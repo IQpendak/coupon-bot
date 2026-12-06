@@ -151,7 +151,7 @@ fi
 
 # Сервіс із плейсхолдером у BOT_TOKEN лише крутиться в crash-loop, тому старт
 # робимо лише коли токен схожий на справжній (<digits>:<30+ символів>).
-TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"[:space:]')"
+TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"[:space:]' || true)"
 looks_real=1
 if ! printf '%s' "${TOKEN}" | grep -Eq '^[0-9]{6,}:[A-Za-z0-9_-]{30,}$'; then
   looks_real=0

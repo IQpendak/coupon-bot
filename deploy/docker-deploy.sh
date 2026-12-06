@@ -120,7 +120,7 @@ if [ "${checks_failed}" -ne 0 ]; then
 fi
 
 # BOT_TOKEN у .env — без нього бот не стартує, тому не crash-имо контейнер
-TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" | tail -1 | cut -d= -f2- | tr -d '"[:space:]')"
+TOKEN="$(grep -E '^[[:space:]]*BOT_TOKEN[[:space:]]*=' "${APP_DIR}/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"[:space:]' || true)"
 looks_real=1
 # формальна форма: "<digits>:<30+ символів>"
 if ! printf '%s' "${TOKEN}" | grep -Eq '^[0-9]{6,}:[A-Za-z0-9_-]{30,}$'; then
