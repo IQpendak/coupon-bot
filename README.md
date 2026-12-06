@@ -68,7 +68,10 @@ coupon_bot/
 │   ├── admitad_api.py         # AdmitadClient + fetch_and_sync_coupons()
 │   └── scheduler.py           # coupon_sync_job + vip_expiry_job
 ├── deploy/
-│   └── coupon-bot.service     # systemd-юніт з автозапуском
+│   ├── coupon-bot.service     # systemd-юніт з автозапуском
+│   ├── setup_server.sh        # перше встановлення на VPS (ідемпотентне)
+│   ├── update.sh              # оновлення = /usr/local/bin/coupon-bot-update
+│   └── deploy.ps1             # деплой з Windows: git archive → scp → sudo update
 ├── .github/workflows/ci.yml   # прогон усіх самоперевірок на 3.11 і 3.12
 └── check_*.py                 # самоперевірки (без інтернету), див. нижче
 ```
@@ -259,9 +262,16 @@ upsert: нові — вставляються, наявні — оновлюют
 
 ## 🚢 Деплой
 
-VPS (Ubuntu/Debian) + `systemd`: інструкція, юніт
-[`deploy/coupon-bot.service`](DEPLOY.md), бекап SQLite й перехід на PostgreSQL — у
-[`DEPLOY.md`](DEPLOY.md). Боту не потрібен публічний URL: він працює за довгим polling'ом.
+Однією командою з Windows на Ubuntu/Debian-сервер:
+
+```powershell
+.\deploy\deploy.ps1 -FirstInstall    # пакети → користувач → код → venv → .env → systemd → самоперевірки → запуск
+.\deploy\deploy.ps1                  # щоразове оновлення
+```
+
+Ручний шлях, `systemd`-юніт [`deploy/coupon-bot.service`](deploy/coupon-bot.service),
+бекап SQLite, перехід на PostgreSQL і налаштування доступу (deploy-ключі, sudoers) —
+у [`DEPLOY.md`](DEPLOY.md). Боту не потрібен публічний URL: він працює за довгим polling'ом.
 
 ## 🗺 Дорожна карта
 
