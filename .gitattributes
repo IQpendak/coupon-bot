@@ -1,0 +1,28 @@
+# Нормалізуємо закінчення рядків, щоб git не псував скрипти між Windows і Linux.
+* text=auto
+
+# Файли, які виконуються на сервері (Linux), завжди LF
+*.py        text eol=lf
+*.sh        text eol=lf
+*.service   text eol=lf
+*.txt       text eol=lf
+.env*       text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+
+# PowerShell-скрипти — CRLF (PowerShell 5.1 так звик)
+*.ps1       text eol=crlf
+
+# Документація
+*.md        text
+
+# Бінарне
+*.db        binary
+*.db-shm    binary
+*.db-wal    binary
+*.png       binary
+*.jpg       binary
+*.ico       binary
+
+# GitHub linguist
+check_*.py  linguist-documentation=false

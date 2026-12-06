@@ -1,0 +1,46 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Secrets / local config ---
+.env
+.env.local
+*.secret
+
+# --- Database (SQLite + WAL) ---
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+database/*.db
+
+# --- Logs / cache ---
+logs/
+*.log
+cache/
+
+# --- Артефакти самоперевірок (check_db.py / check_services.py / check_ui.py / check_admin.py) ---
+_selftest*
+_*report.txt
+_*done.txt
+zz_*
+_tmp_*
+
+# --- Тимчасові файли локального дебагу ---
+*.orig
+*.rej
+*.patch
+deploy/*.local.*
+
+# --- IDE / OS ---
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

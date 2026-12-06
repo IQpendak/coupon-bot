@@ -1,0 +1,29 @@
+[Unit]
+Description=Coupon Bot — промокоди Admitad + VIP за Telegram Stars
+Documentation=https://github.com/IQpendak/coupon-bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=couponbot
+Group=couponbot
+WorkingDirectory=/opt/coupon-bot
+# .env читає сам застосунок (python-dotenv), тому EnvironmentFile не потрібен.
+ExecStart=/opt/coupon-bot/.venv/bin/python main.py
+Restart=always
+RestartSec=5
+
+# логи: stdout у journal, stderr additionally у файл
+StandardOutput=journal
+StandardError=journal+console
+SyslogIdentifier=coupon-bot
+
+# базове обмеження привілеїв
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

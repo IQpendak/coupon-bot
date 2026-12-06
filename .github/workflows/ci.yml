@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  selftest:
+    name: Самоперевірки (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Встановити Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Встановити залежності
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Синтаксис усіх модулів
+        run: python -m compileall -q config.py main.py database keyboards handlers services check_db.py check_services.py check_ui.py check_admin.py
+
+      # Самоперевірки не потребують інтернету і секретів: кожен скрипт
+      # сам ставить тестовий BOT_TOKEN і окрему базу _selftest_*.db.
+      - name: check_db.py — схема БД і CRUD
+        run: python check_db.py
+
+      - name: check_services.py — Admitad-клієнт і планувальник
+        run: python check_services.py
+
+      - name: check_ui.py — інтерфейс, пагінація, FSM, оплати
+        run: python check_ui.py
+
+      - name: check_admin.py — адмін-панель і збірка main.py
+        run: python check_admin.py
+
+      - name: Звіти самоперевірок (у разі падіння)
+        if: failure()
+        run: |
+          for f in _db_report.txt _svc_report.txt _ui_report.txt _admin_report.txt; do
+            if [ -f "$f" ]; then echo "===== $f ====="; cat "$f"; fi
+          done
