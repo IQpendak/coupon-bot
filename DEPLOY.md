@@ -125,3 +125,54 @@ sudo -u couponbot .venv/bin/python -c "import sqlite3;sqlite3.connect('/opt/coup
 | `Admitad повернув HTTP 401` | креденшели Marketing API недійсні або немає права `coupons` |
 | купони «не оновлюються» | планувальник не запущений? у логах має бути `Планувальник запущено (tz=…)` і дві задачі |
 | юзери не отримали розсилку | вони заблокували бота — дивіться звіт `⛔ Заблокували бота: N` |
+
+## 9. Доступ до репозиторію (git)
+
+Репозиторій: <https://github.com/IQpendak/coupon-bot>, гілка `main`, реліз —
+тег `v0.1.0`. Локально налаштовано два remote-и:
+
+| Remote | Адреса | Для чого |
+| --- | --- | --- |
+| `origin` | `https://github.com/IQpendak/coupon-bot.git` | щоденні `git pull` / `git push` (автентифікація через `gh` або Git Credential Manager) |
+| `deploy-ssh` | `git@github.com:IQpendak/coupon-bot.git` | пуш змін у `.github/workflows/**` |
+
+Чому два: OAuth-токен `gh` має scopes `repo, read:org, gist`, а GitHub
+забороняє такому токену створювати/змінювати файли в `.github/workflows/`
+(потрібен scope `workflow`). Тому CI-конфіг заходить через SSH **deploy-ключ**
+`~/.ssh/coupon_bot_deploy` (з `write_access=true`), а все інше — звичайним
+HTTPS. У `~/.ssh/config` додано блок:
+
+```sshconfig
+Host github.com
+  HostName github.com
+  User git
+  IdentityFile "~/.ssh/coupon_bot_deploy"
+  IdentityFile "~/.ssh/discount_bot_deploy"
+```
+
+```bash
+# звичайний пуш
+git push origin main
+
+# пуш, якщо чіпляли .github/workflows/ci.yml
+git push deploy-ssh main
+git push deploy-ssh --tags
+
+# клон на сервері (публічний репозиторій, ключ не потрібен)
+git clone https://github.com/IQpendak/coupon-bot.git
+```
+
+Альтернатива без SSH-ключа — один раз видати токену scope `workflow`, після
+чого `deploy-ssh` не знадобиться:
+
+```bash
+gh auth refresh --scopes workflow
+git remote remove deploy-ssh
+```
+
+Видалити deploy-ключ, якщо він більше не потрібен:
+
+```bash
+gh api -X DELETE repos/IQpendak/coupon-bot/keys/172274999
+```
+
