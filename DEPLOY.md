@@ -1,0 +1,127 @@
+# 🚀 Деплой Coupon Bot
+
+Бот працює за довгим polling’ом (`getUpdates`), тому йому не потрібні публічний
+URL, webhook і reverse-proxy — достатньо одного процесу на VPS і `systemd`
+для автозапуску. Секрети живуть лише в `.env` на сервері, у git вони не потрапляють.
+
+## 1. Вимоги до сервера
+
+| Компонент | Мінімально |
+| --- | --- |
+| ОС | Ubuntu 22.04 / Debian 12 (інша Linux також підходить) |
+| Python | 3.11+ (перевірено на 3.12) |
+| RAM | ~120 МБ на процес |
+| Диск | < 100 МБ + база SQLite (росте разом з кількістю купонів) |
+| Мережа | вихід у `api.telegram.org` та `api.admitad.com` |
+
+## 2. Перше встановлення
+
+```bash
+# 1. залежності системи
+sudo apt update && sudo apt install -y python3-venv python3-pip git
+
+# 2. сервісний користувач без пароля і без shell-входу
+sudo useradd --system --create-home --home-dir /opt/coupon-bot --shell /usr/sbin/nologin couponbot
+
+# 3. код
+sudo git clone https://github.com/IQpendak/coupon-bot.git /opt/coupon-bot
+cd /opt/coupon-bot
+sudo -u couponbot python3 -m venv .venv
+sudo -u couponbot .venv/bin/pip install --upgrade pip
+sudo -u couponbot .venv/bin/pip install -r requirements.txt
+
+# 4. конфігурація (права тільки для власника!)
+sudo -u couponbot cp .env.example .env
+sudo -u couponbot chmod 600 .env
+sudo nano /opt/coupon-bot/.env     # BOT_TOKEN, ADMIN_IDS, ADMITAD_*, VIP_PRICE_*
+
+# 5. перевірка, що все на місці (працює без інтернету і без реальних креденшелів)
+sudo -u couponbot .venv/bin/python check_db.py
+sudo -u couponbot .venv/bin/python check_services.py
+sudo -u couponbot .venv/bin/python check_ui.py
+sudo -u couponbot .venv/bin/python check_admin.py
+
+# 6. пробний запуск у консолі
+sudo -u couponbot .venv/bin/python main.py     # Ctrl+C для зупинки
+```
+
+## 3. Автозапуск через systemd
+
+```bash
+sudo cp /opt/coupon-bot/deploy/coupon-bot.service /etc/systemd/system/coupon-bot.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now coupon-bot
+systemctl status coupon-bot --no-pager
+```
+
+Корисні команди:
+
+```bash
+journalctl -u coupon-bot -f                 # логи в реальному часі
+journalctl -u coupon-bot --since "1 hour ago"
+sudo systemctl restart coupon-bot           # після правки .env
+sudo systemctl stop coupon-bot
+```
+
+Якщо нужно змінити шлях, користувача або інтерпретатор — правте
+`/etc/systemd/system/coupon-bot.service` і виконайте `daemon-reload`.
+
+## 4. Оновлення
+
+```bash
+cd /opt/coupon-bot
+sudo -u couponbot git pull --ff-only
+sudo -u couponbot .venv/bin/pip install -r requirements.txt
+sudo -u couponbot .venv/bin/python check_db.py   # швидка перевірка перед рестартом
+sudo systemctl restart coupon-bot
+```
+
+Схема БД створюється автоматично при старті (`init_db()`). Колонок **ручно**
+додавати не треба, але при великих змінах схеми в проєкті закладено лише
+«м’який» шлях: нові таблиці створюються, а зміну типів краще робити міграцією
+(Alembic) або першим запуском на порожній БД + повторна синхронізація Admitad.
+
+## 5. Бекап і відновлення SQLite
+
+```bash
+# бекап (WAL-режим: знімок саме через .backup або копіювання при зупиненому сервісі)
+sudo systemctl stop coupon-bot
+sudo -u couponbot tar -czf /root/coupon_bot-$(date +%F).tgz -C /opt/coupon-bot coupon_bot.db
+sudo systemctl start coupon-bot
+
+# або «гарячий» бекап без зупинки
+sudo -u couponbot .venv/bin/python -c "import sqlite3;sqlite3.connect('/opt/coupon-bot/coupon_bot.db').backup(sqlite3.connect('/root/coupon_bot-hot.db'))"
+```
+
+У `.env` можна увімкнути `SQL_ECHO=true` для локальної відладки — на продакшені
+тримати `false`.
+
+## 6. Перехід на PostgreSQL
+
+1. `pip install asyncpg` (і додати в `requirements.txt`).
+2. `DATABASE_URL=postgresql+asyncpg://user:pass@localhost/coupon_bot`.
+3. Моделі й запити не змінюються; пошук по бренду краще перевести на
+   `ilike`/повнотекстовий індекс (зараз використовується сумісний із SQLite
+   варіант `_contains_any`).
+
+## 7. Налаштування бота в Telegram
+
+- Токен — від [@BotFather](https://t.me/BotFather), рядок `BOT_TOKEN`.
+- `ADMIN_IDS` — числові Telegram ID адміністраторів через кому
+  (у @userinfobot); без них адмін-панель недоступна.
+- **Щоб працювала оплата:** у @BotFather → `/bots` → *Bot Settings* →
+  *Payments* → увімкнути **Telegram Stars**. Без цього `send_invoice`
+  повертає `TelegramBadRequest` (бот це логує й показує юзеру пояснення).
+- Команди меню реєструються автоматично при старті: загальні для всіх і
+  адмінські (`/admin`, `/stats`, `/sync`, `/broadcast`, `/cancel`) — per-chat.
+
+## 8. Часті проблеми
+
+| Симптом | Причина / що робити |
+| --- | --- |
+| старт падає з `ValidationError: BOT_TOKEN` | `.env` відсутній або не заповнений; права `600`, файл має бути в корені проєкту |
+| `TelegramUnauthorizedError` | невірний `BOT_TOKEN` або бота зупинив/видалив власник |
+| у бота 0 купонів | не заповнено `ADMITAD_CLIENT_ID/SECRET/WEBSITE_ID`; після заповнення — `/sync` або рестарт |
+| `Admitad повернув HTTP 401` | креденшели Marketing API недійсні або немає права `coupons` |
+| купони «не оновлюються» | планувальник не запущений? у логах має бути `Планувальник запущено (tz=…)` і дві задачі |
+| юзери не отримали розсилку | вони заблокували бота — дивіться звіт `⛔ Заблокували бота: N` |
