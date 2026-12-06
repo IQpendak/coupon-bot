@@ -17,6 +17,9 @@ env/
 # deploy/docker-deploy.sh перенесе непорожні ключі в .env на сервері
 server.env
 deploy/server.env
+# пароль sudo для локальних деплой-скриптів (якщо вирішиш тримати у файлі)
+deploy/sudo.pass
+sudo.pass
 
 # --- Database (SQLite + WAL) ---
 *.db
