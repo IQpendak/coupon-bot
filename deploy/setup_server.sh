@@ -159,6 +159,7 @@ echo "==> Самоперевірки (працюють без інтернету
 # Виведення перевірок — у лог, а не в /dev/null, щоб провал можна було діагностувати.
 CHECK_ENV="BOT_TOKEN=123456789:SELFTEST-0000000000000000000000000 ADMIN_IDS=11111"
 CHECK_ENV="${CHECK_ENV} DATABASE_URL=sqlite+aiosqlite:///./_selftest_deploy.db"
+CHECK_ENV="${CHECK_ENV} BOT_ENV_FILE=/dev/null"
 CHECK_LOG_DIR="${LOG_DIR}"
 FAILED=0
 for check in check_db.py check_services.py check_ui.py check_admin.py; do

@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import re
 from functools import lru_cache
 from typing import Annotated, Any, Literal
@@ -25,6 +27,13 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from database.models import VipPlan
 
 __all__ = ["Settings", "get_settings"]
+
+logger = logging.getLogger(__name__)
+
+# Файл з налаштуваннями можна замінити змінною оточення: самоперевірки та
+# деплой-скрипти запускаються з BOT_ENV_FILE=/dev/null, щоб випадково не
+# прочитати бойовий .env (наприклад, з ще не заповненими ADMITAD_*).
+_ENV_FILE = os.getenv("BOT_ENV_FILE", ".env")
 
 # ADMIN_IDS можна задавати як "123,456", "123 456", "123;456" або JSON-масив
 _INT_LIST_SPLITTER = re.compile(r"[,;\s]+")
@@ -43,7 +52,7 @@ class Settings(BaseSettings):
     """Налаштування бота, Admitad, VIP-тарифів та бази даних."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_ENV_FILE,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -170,9 +179,15 @@ class Settings(BaseSettings):
     @field_validator("ADMITAD_WEBSITE_ID", mode="after")
     @classmethod
     def _check_website_id(cls, value: str) -> str:
+        """ID майданчика зазвичай числовий, але в кабінеті Admitad трапляється
+        рядок-токен. Це лише формальність: API сам відповість 404, якщо ID
+        невірний. Ламати старт бота через таке некоректно — попереджаємо.
+        """
         if value and not value.isdigit():
-            raise ValueError(
-                f"ADMITAD_WEBSITE_ID має бути числовим ідентифікатором майданчика: {value!r}"
+            logger.warning(
+                "ADMITAD_WEBSITE_ID не схожий на числовий ID майданчика (%r). "
+                "Перевір значення в кабінеті Admitad — запити до API можуть повертати 404.",
+                value[:24],
             )
         return value
 

@@ -21,6 +21,9 @@ from typing import Any
 
 def _ensure_env_for_selftest() -> None:
     """Мінімальні змінні оточення, щоб прогнати перевірку без реального .env."""
+    # BOT_ENV_FILE=/dev/null — config не читає робочий .env: його значення
+    # (напр. неповні ADMITAD_*) не повинні ламати самоперевірку.
+    os.environ.setdefault("BOT_ENV_FILE", os.devnull)
     os.environ.setdefault("BOT_TOKEN", "123456789:SELFTEST-0000000000000000000000000")
     os.environ.setdefault("ADMIN_IDS", "11111,22222")
     os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./_selftest.db")

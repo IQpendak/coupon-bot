@@ -123,6 +123,7 @@ run systemctl daemon-reload
 echo "[6/7] швидка перевірка БД перед стартом"
 CHECK_ENV="BOT_TOKEN=123456789:SELFTEST-0000000000000000000000000 ADMIN_IDS=11111"
 CHECK_ENV="${CHECK_ENV} DATABASE_URL=sqlite+aiosqlite:///./_selftest_deploy.db"
+CHECK_ENV="${CHECK_ENV} BOT_ENV_FILE=/dev/null"
 # </dev/null — дочірній Python не повинен «з'їсти» решту скрипту, якщо його
 # запустили потоком stdin (ssh 'sudo -S bash -s' < update.sh).
 if as_app sh -c "cd '${APP}' && env ${CHECK_ENV} '${APP}/.venv/bin/python' '${APP}/check_db.py'" \

@@ -21,6 +21,7 @@ import sys
 from datetime import timedelta
 from typing import Any
 
+os.environ.setdefault("BOT_ENV_FILE", os.devnull)
 os.environ.setdefault("BOT_TOKEN", "123456789:SELFTEST-0000000000000000000000000")
 os.environ.setdefault("ADMIN_IDS", "11111")
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./_selftest_services.db")
