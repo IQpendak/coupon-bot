@@ -39,6 +39,11 @@ _tmp_*
 *.patch
 deploy/*.local.*
 
+# --- Архіви деплою (git archive → scp на сервер) ---
+*.tar
+*.tar.gz
+deploy/*.env.new
+
 # --- IDE / OS ---
 .idea/
 .vscode/
