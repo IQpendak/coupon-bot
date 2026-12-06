@@ -53,6 +53,7 @@ from config import Settings, get_settings
 from database.models import Coupon, User, VipPlan, utcnow
 from database.requests import (
     create_payment,
+    create_payment_once,
     get_coupon_by_id,
     get_payment_by_charge_id,
     get_user_by_tg_id,
@@ -454,7 +455,8 @@ async def process_star_payment(
     )
     plan = VipPlan.parse(invoice_payload)
 
-    if await get_payment_by_charge_id(session, str(telegram_payment_charge_id)) is not None:
+    existing = await get_payment_by_charge_id(session, str(telegram_payment_charge_id))
+    if existing is not None:
         logger.warning(
             "Платіж %s уже оброблено раніше — VIP не нараховується повторно",
             telegram_payment_charge_id,
@@ -469,13 +471,27 @@ async def process_star_payment(
             previous_expires_at=previous_expires_at,
         )
 
-    payment = await create_payment(
+    payment, created = await create_payment_once(
         session,
         user_id=int(user.id),
         amount_stars=int(amount_stars),
         payload=str(invoice_payload or "")[:255],
         telegram_payment_charge_id=str(telegram_payment_charge_id),
     )
+    if not created:
+        logger.warning(
+            "Платіж %s став дублікатом під час обробки — VIP не нараховується повторно",
+            telegram_payment_charge_id,
+        )
+        return PaymentOutcome(
+            status=STATUS_DUPLICATE,
+            stars=int(amount_stars),
+            plan=plan,
+            user_id=int(user.id),
+            charge_id=str(telegram_payment_charge_id),
+            expires_at=user.vip_expires_at,
+            previous_expires_at=previous_expires_at,
+        )
 
     if plan is None or str(currency).upper() != STARS_CURRENCY:
         logger.error(
@@ -507,7 +523,7 @@ async def process_star_payment(
             expected_price,
         )
 
-    user = await grant_vip(session, user, plan)
+    user = await grant_vip(session, user, plan, commit=False)
     logger.info(
         "VIP активовано: tg_id=%s plan=%s stars=%s charge_id=%s expires_at=%s",
         user.tg_id,

@@ -138,11 +138,41 @@ def _pick(raw: Mapping[str, Any], *keys: str) -> Any:
     return None
 
 
+def _pick_category(raw: Mapping[str, Any]) -> Any:
+    """Категорія купона: рядок, вкладений словник або список ``[{name: ...}]``.
+
+    У відповіді ``GET /coupons/`` категорії приходять списком об'єктів
+    (``categories: [{"id": 4, "name": "Shoes"}, ...]``), тому беремо першу назву.
+    """
+    value = _pick(raw, "category.name", "category_name", "category", "rubric.name")
+    if isinstance(value, Mapping):
+        value = value.get("name")
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            name = item.get("name") if isinstance(item, Mapping) else item
+            if isinstance(name, str) and name.strip():
+                return name.strip()
+        return None
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+
+    items = raw.get("categories")
+    if isinstance(items, (list, tuple)):
+        for item in items:
+            name = item.get("name") if isinstance(item, Mapping) else item
+            if isinstance(name, str) and name.strip():
+                return name.strip()
+    return None
+
+
 def normalize_admitad_coupon(raw: Mapping[str, Any]) -> dict[str, Any] | None:
     """Перетворює запис Coupons API на плоский словник для шару БД.
 
-    Admitad повертає ``brand``/``category`` вкладеними словниками, а назви полів
-    іноді змінюються — тут усе це приводиться до схеми, яку розуміє
+    Admitad повертає різні форми залежно від ендпоінта: у
+    ``/coupons/website/{id}/`` бренд і категорія — вкладені словники, у
+    ``/coupons/`` бренд живе в ``campaign.name``, посилання — в
+    ``campaign.site_url``, категорії — списком, а VIP-прапорець називається
+    ``exclusive``. Тут усе це приводиться до схеми, яку розуміє
     :func:`database.requests.coupon_from_admitad`.
     """
     if not isinstance(raw, Mapping):
@@ -158,15 +188,32 @@ def normalize_admitad_coupon(raw: Mapping[str, Any]) -> dict[str, Any] | None:
 
     flat: dict[str, Any] = {
         "id": admitad_id,
-        "title": _pick(raw, "name", "title", "coupon_name"),
+        "title": _pick(raw, "name", "title", "coupon_name", "short_name"),
         "description": _pick(raw, "description", "coupon_description", "text"),
         "promocode": _pick(raw, "coupon", "code", "coupon_code", "promocode"),
         "discount": _pick(raw, "discount", "discount_value", "sale", "size"),
-        "brand_name": _pick(raw, "brand.name", "brand_name", "brand", "merchant.name", "merchant"),
-        "category": _pick(raw, "category.name", "category_name", "category", "rubric.name"),
-        "goto_link": _pick(raw, "url", "landmark_url", "goto_link", "link", "deep_link"),
+        "brand_name": _pick(
+            raw,
+            "brand.name",
+            "brand_name",
+            "brand",
+            "campaign.name",
+            "merchant.name",
+            "merchant",
+        ),
+        "category": _pick_category(raw),
+        "goto_link": _pick(
+            raw,
+            "url",
+            "campaign.site_url",
+            "landmark_url",
+            "goto_link",
+            "link",
+            "deep_link",
+        ),
         "date_end": _pick(raw, "date_end", "end_date", "date_expired", "valid_until"),
-        "is_vip": _pick(raw, "is_vip", "vip", "premium") or False,
+        # ``exclusive`` — офіційний прапорець Admitad «ексклюзивний купон»
+        "is_vip": _pick(raw, "is_vip", "exclusive", "vip", "premium") or False,
     }
     # страховка: якщо під ключом залишився словник/список без імені — прибираємо
     return {key: value for key, value in flat.items() if not isinstance(value, (Mapping, list, tuple))}
@@ -253,6 +300,7 @@ class SyncReport:
     hidden_missing: int = 0
     hidden_expired: int = 0
     deleted_expired: int = 0
+    pagination_complete: bool = True
 
     @property
     def duration_seconds(self) -> float:
@@ -309,6 +357,7 @@ class AdmitadClient:
         self._token: AccessToken | None = None
         self._token_lock = asyncio.Lock()
         self._closed = False
+        self._pagination_complete = True
 
     # ---------------------------------------------------------------- lifecycle
     @property
@@ -511,13 +560,22 @@ class AdmitadClient:
 
     @staticmethod
     def _extract_total(payload: Mapping[str, Any]) -> int | None:
-        """Загальна кількість записів для коректного завершення пагінації."""
-        for key in ("count", "total", "total_count"):
-            value = payload.get(key)
-            if isinstance(value, int):
-                return value
-            if isinstance(value, str) and value.isdigit():
-                return int(value)
+        """Загальна кількість записів для коректного завершення пагінації.
+
+        Admitad кладе лічильник то на верхньому рівні (``count``), то у блок
+        ``_meta`` (саме так робить ``GET /coupons/``).
+        """
+        containers: list[Mapping[str, Any]] = [payload]
+        meta = payload.get("_meta")
+        if isinstance(meta, Mapping):
+            containers.append(meta)
+        for container in containers:
+            for key in ("count", "total", "total_count"):
+                value = container.get(key)
+                if isinstance(value, int):
+                    return value
+                if isinstance(value, str) and value.isdigit():
+                    return int(value)
         return None
 
     async def fetch_raw_coupons(
@@ -541,6 +599,7 @@ class AdmitadClient:
         if extra_params:
             base_params.update(extra_params)
 
+        self._pagination_complete = True
         collected: list[dict[str, Any]] = []
         pages = 0
         offset = 0
@@ -562,6 +621,7 @@ class AdmitadClient:
                 break
             offset += len(page_items)
         else:
+            self._pagination_complete = False
             logger.warning(
                 "Admitad: обірвано пагінацію на ліміті ADMITAD_MAX_PAGES=%s",
                 self._settings.ADMITAD_MAX_PAGES,
@@ -629,21 +689,27 @@ class AdmitadClient:
 
         # купони, яких Admitad більше не віддає, приховуємо (історія залишається)
         fresh_ids = {coupon.admitad_id for coupon in coupons}
-        stored_ids = await get_all_admitad_ids(session, only_active=True)
-        missing = [admitad_id for admitad_id in stored_ids if admitad_id not in fresh_ids]
-        if missing and fresh_ids:
-            report.hidden_missing = await set_coupons_active_by_admitad_ids(
-                session, missing, False, now=moment
-            )
-            logger.info(
-                "Admitad: приховано %s купонів, яких більше немає у видачі API",
-                report.hidden_missing,
-            )
-        elif missing and not fresh_ids:
+        if not getattr(self, "_pagination_complete", True):
             logger.warning(
-                "Admitad: API повернув 0 купонів — приховування пропущено, "
-                "щоб не сховати всю базу через помилку API"
+                "Admitad: пагінацію не завершено — приховування відсутніх купонів пропущено"
             )
+            report.pagination_complete = False
+        else:
+            stored_ids = await get_all_admitad_ids(session, only_active=True)
+            missing = [admitad_id for admitad_id in stored_ids if admitad_id not in fresh_ids]
+            if missing and fresh_ids:
+                report.hidden_missing = await set_coupons_active_by_admitad_ids(
+                    session, missing, False, now=moment
+                )
+                logger.info(
+                    "Admitad: приховано %s купонів, яких більше немає у видачі API",
+                    report.hidden_missing,
+                )
+            elif missing and not fresh_ids:
+                logger.warning(
+                    "Admitad: API повернув 0 купонів — приховування пропущено, "
+                    "щоб не сховати всю базу через помилку API"
+                )
 
         report.hidden_expired = await deactivate_expired_coupons(session, now=moment)
 

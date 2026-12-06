@@ -67,6 +67,7 @@ __all__ = [
     "set_coupons_active_by_admitad_ids",
     # payments
     "create_payment",
+    "create_payment_once",
     "get_payment_by_charge_id",
     "list_user_payments",
     "count_payments",
@@ -389,6 +390,7 @@ async def grant_vip(
     *,
     days: int | None = None,
     now: datetime | None = None,
+    commit: bool = True,
 ) -> User:
     """Активує або продовжує VIP-підписку.
 
@@ -418,7 +420,10 @@ async def grant_vip(
         user.vip_expires_at = base + timedelta(days=int(duration))
         user.is_vip = True
 
-    await session.commit()
+    if commit:
+        await session.commit()
+    else:
+        await session.flush()
     return user
 
 
@@ -1025,6 +1030,7 @@ async def create_payment(
     amount_stars: int,
     payload: str | None,
     telegram_payment_charge_id: str,
+    commit: bool = True,
 ) -> Payment:
     """Зберігає успішний платіж.
 
@@ -1048,7 +1054,10 @@ async def create_payment(
     )
     session.add(payment)
     try:
-        await session.commit()
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
     except IntegrityError:
         # перегонка двох однакових подій від Telegram: повертаємо запис конкурента
         await session.rollback()
@@ -1057,6 +1066,44 @@ async def create_payment(
             raise
         return saved
     return payment
+
+
+async def create_payment_once(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    amount_stars: int,
+    payload: str | None,
+    telegram_payment_charge_id: str,
+) -> tuple[Payment, bool]:
+    """Create a payment with a pending transaction and report whether it is new.
+
+    The caller controls the final commit. This lets payment recording and VIP
+    activation finish atomically in one session transaction.
+    """
+    charge_id = _as_str(telegram_payment_charge_id)
+    if not charge_id:
+        raise ValueError("telegram_payment_charge_id не може бути порожнім")
+    existing = await get_payment_by_charge_id(session, charge_id)
+    if existing is not None:
+        return existing, False
+
+    payment = Payment(
+        user_id=int(user_id),
+        amount_stars=int(amount_stars),
+        payload=_clean_str(payload, 255),
+        telegram_payment_charge_id=charge_id[:255],
+    )
+    session.add(payment)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        saved = await get_payment_by_charge_id(session, charge_id)
+        if saved is None:
+            raise
+        return saved, False
+    return payment, True
 
 
 async def list_user_payments(

@@ -89,15 +89,26 @@ async def coupon_sync_job(settings: Settings | None = None) -> SyncReport | None
 
 async def notify_vip_expired(bot: Bot, user: User, *, text: str = VIP_EXPIRED_MESSAGE) -> bool:
     """Надсилає повідомлення про закінчення підписки; ``True`` — якщо доставлено."""
-    try:
-        await bot.send_message(chat_id=user.tg_id, text=text)
-        return True
-    except TelegramForbiddenError:
-        logger.info("Юзер %s заблокував бота — повідомлення не надіслано", user.tg_id)
-    except TelegramRetryAfter as exc:
-        logger.warning("Rate limit Telegram (%s с) для юзера %s", exc.retry_after, user.tg_id)
-    except (TelegramBadRequest, TelegramAPIError) as exc:
-        logger.warning("Не вдалося надіслати повідомлення юзеру %s: %s", user.tg_id, exc)
+    for attempt in (1, 2):
+        try:
+            await bot.send_message(chat_id=user.tg_id, text=text)
+            return True
+        except TelegramForbiddenError:
+            logger.info("Юзер %s заблокував бота — повідомлення не надіслано", user.tg_id)
+            break
+        except TelegramRetryAfter as exc:
+            logger.warning(
+                "Rate limit Telegram (%s с) для юзера %s (спроба %d)",
+                exc.retry_after,
+                user.tg_id,
+                attempt,
+            )
+            if attempt == 1:
+                await asyncio.sleep(min(float(exc.retry_after or 1), 30.0))
+                continue
+        except (TelegramBadRequest, TelegramAPIError) as exc:
+            logger.warning("Не вдалося надіслати повідомлення юзеру %s: %s", user.tg_id, exc)
+            break
     return False
 
 
