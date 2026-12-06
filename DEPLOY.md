@@ -16,6 +16,11 @@ URL, webhook і reverse-proxy — достатньо одного процесу
 
 ## 2. Перше встановлення
 
+> 🚀 **Найшвидше — однією командою з Windows:** `.\deploy\deploy.ps1 -FirstInstall`
+> (він же ставить `python3-venv`, користувача, venv, `.env`, systemd і запускає
+> чотири самоперевірки — деталі в розділі 10). Нижче — ручний варіант, щоб було
+> зрозуміло, що саме відбувається.
+
 ```bash
 # 1. залежності системи
 sudo apt update && sudo apt install -y python3-venv python3-pip git
@@ -175,4 +180,59 @@ git remote remove deploy-ssh
 ```bash
 gh api -X DELETE repos/IQpendak/coupon-bot/keys/172274999
 ```
+
+## 10. Автоматизація: `deploy/deploy.ps1` (оновлення однією командою)
+
+У репозиторії три допоміжні файли:
+
+| Файл | Призначення |
+| --- | --- |
+| `deploy/setup_server.sh` | **перше** встановлення: пакети → сервісний користувач → код → venv → залежності → `.env` → права → systemd → 4 самоперевірки → запуск. Ідемпотентний, `.env`/БД не чіпає |
+| `deploy/update.sh` | **щоразове** оновлення: зупинка → розпакування tar → залежності → права → юніт → `check_db.py` → старт. Встановлюється як `/usr/local/bin/coupon-bot-update` |
+| `deploy/deploy.ps1` | обгортка з Windows: `git archive HEAD` → `scp` → `sudo coupon-bot-update` → статус сервісу |
+
+### 10.1 Перший запуск на новій машині
+
+```powershell
+cd d:\Mої проекти\Боти\coupon_bot
+.\deploy\deploy.ps1 -FirstInstall                      # 192.168.0.103 / green128
+.\deploy\deploy.ps1 -FirstInstall -ServerIp 1.2.3.4 -User deploy -Port 22
+```
+
+Скрипти вміють `DRY_RUN=1`, тому логіку можна переглянути без змін на сервері:
+
+```bash
+ssh green128@192.168.0.103
+DRY_RUN=1 sudo bash ~/setup_server.sh ~/coupon-bot.tar
+```
+
+### 10.2 Дозвіл оновлювати бота без пароля (зроби один раз)
+
+```bash
+sudo install -o root -g root -m 755 /opt/coupon-bot/deploy/update.sh /usr/local/bin/coupon-bot-update
+echo 'green128 ALL=(ALL) NOPASSWD: /usr/local/bin/coupon-bot-update' | sudo tee /etc/sudoers.d/coupon-bot-deploy
+sudo chmod 440 /etc/sudoers.d/coupon-bot-deploy && sudo visudo -c -f /etc/sudoers.d/coupon-bot-deploy
+```
+
+### 10.3 Щоразове оновлення
+
+```powershell
+.\deploy\deploy.ps1                    # код з актуального HEAD
+.\deploy\deploy.ps1 -WithEnv           # разом з локальним .env (обережно: перезаписе .env на сервері)
+```
+
+Якщо `git archive` архівує лише закомічений стан, то правки «в робочому дереві»
+на сервер не потраплять — спершу `git commit`.
+
+### 10.4 Ключі й доступ
+
+`deploy.ps1` типово використовує `~/.ssh/discount_bot_deploy` (той самий ключ,
+що й для discount-бота — він уже в `authorized_keys`). Для окремого ключа:
+
+```powershell
+ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\coupon_bot_server" -C "coupon-bot-server"
+type "$env:USERPROFILE\.ssh\coupon_bot_server.pub" | ssh green128@192.168.0.103 "cat >> ~/.ssh/authorized_keys"
+.\deploy\deploy.ps1 -KeyPath "$env:USERPROFILE\.ssh\coupon_bot_server"
+```
+
 
