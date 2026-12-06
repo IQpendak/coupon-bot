@@ -47,8 +47,8 @@ fi
 
 echo "==> Пакети"
 export DEBIAN_FRONTEND=noninteractive
-run apt-get update -y
-run apt-get install -y python3 python3-venv python3-pip git rsync
+run apt-get update -y </dev/null
+run apt-get install -y python3 python3-venv python3-pip git rsync </dev/null
 
 echo "==> Сервісний користувач ${APP_USER}"
 if ! id -u "${APP_USER}" >/dev/null 2>&1; then
@@ -66,7 +66,7 @@ elif [ -d "${APP_DIR}/.git" ]; then
   run git -C "${APP_DIR}" pull --ff-only
   echo "    джерело: git pull ${REPO}"
 else
-  run git clone "${REPO}" "${APP_DIR}"
+  run git clone "${REPO}" "${APP_DIR}" </dev/null
   echo "    джерело: git clone ${REPO}"
 fi
 
@@ -77,8 +77,8 @@ echo "==> Віртуальне середовище"
 if [ ! -d "${APP_DIR}/.venv" ]; then
   run python3 -m venv "${APP_DIR}/.venv"
 fi
-run "${PIP}" install --upgrade pip
-run "${PIP}" install -r "${APP_DIR}/requirements.txt"
+run "${PIP}" install --upgrade pip </dev/null
+run "${PIP}" install -r "${APP_DIR}/requirements.txt" </dev/null
 
 echo "==> .env (секрети лиш тут, у git їх немає)"
 if [ ! -f "${APP_DIR}/.env" ]; then
@@ -91,8 +91,16 @@ fi
 
 # Секрети можна привезти файлом поза git: scp ~/server.env на сервер — скрипт
 # перенесе непорожні ключі в .env (значення з server.env мають пріоритет).
-ENV_SRC="${ENV_SRC:-$HOME/server.env}"
-if [ -f "${ENV_SRC}" ]; then
+# Під sudo $HOME вказує на /root, тому шукаємо ще й у домашній папці SUDO_USER.
+if [ -z "${ENV_SRC:-}" ]; then
+  for candidate in "$HOME/server.env" "/home/${SUDO_USER:-}/server.env" "/root/server.env"; do
+    if [ -f "${candidate}" ]; then
+      ENV_SRC="${candidate}"
+      break
+    fi
+  done
+fi
+if [ -n "${ENV_SRC:-}" ] && [ -f "${ENV_SRC}" ]; then
   echo "    переносю значення з ${ENV_SRC}"
   run python3 - "${APP_DIR}/.env" "${ENV_SRC}" <<'PY'
 import pathlib
@@ -134,12 +142,26 @@ run cp "${APP_DIR}/deploy/coupon-bot.service" "/etc/systemd/system/${SERVICE}.se
 run systemctl daemon-reload
 
 echo "==> Самоперевірки (працюють без інтернету і без реальних секретів)"
+# Ізольоване середовище тестів: власні BOT_TOKEN/ADMIN_IDS і окрема БД, щоб
+# перевірки не читали робочий .env і не писали у робочу базу. Каталоги для
+# тимчасових звітів — теж у APP_DIR, бо домашня папка сервісного користувача
+# налаштована як nologin і для запису не призначена.
+#
+# !!! `</dev/null` принципово важливий: скрипт часто запускають потоком stdin
+# (`ssh host 'sudo -S bash -s' < setup_server.sh`). Якщо дочірній Python
+# успадкує stdin, він дочитує решту скрипту — і наступні команди «зникають».
+# Виведення перевірок — у лог, а не в /dev/null, щоб провал можна було діагностувати.
+CHECK_ENV="BOT_TOKEN=123456789:SELFTEST-0000000000000000000000000 ADMIN_IDS=11111"
+CHECK_ENV="${CHECK_ENV} DATABASE_URL=sqlite+aiosqlite:///./_selftest_deploy.db"
+CHECK_LOG_DIR="${LOG_DIR}"
 FAILED=0
 for check in check_db.py check_services.py check_ui.py check_admin.py; do
-  if as_app "${PY}" "${APP_DIR}/${check}" >/dev/null 2>&1; then
+  if as_app sh -c "cd '${APP_DIR}' && env ${CHECK_ENV} '${PY}' '${APP_DIR}/${check}'" \
+      </dev/null >"${CHECK_LOG_DIR}/selfcheck-${check%.py}.log" 2>&1; then
     echo "    [OK]   ${check}"
   else
-    echo "    [FAIL] ${check}"
+    echo "    [FAIL] ${check} (докладно: ${CHECK_LOG_DIR}/selfcheck-${check%.py}.log)"
+    tail -6 "${CHECK_LOG_DIR}/selfcheck-${check%.py}.log" 2>/dev/null || true
     FAILED=$((FAILED + 1))
   fi
 done
@@ -189,3 +211,6 @@ else
   echo "  3) логи:                 journalctl -u ${SERVICE} -f"
   echo "  4) увімкни Telegram Stars у @BotFather, інакше send_invoice не спрацює"
 fi
+
+# Маркер успішного встановлення: за ним стежить зовнішній драйвер/CI.
+echo "INSTALL_DONE"

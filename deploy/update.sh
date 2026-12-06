@@ -56,8 +56,8 @@ echo "[3/7] залежності"
 if [ ! -d "${APP}/.venv" ]; then
   run python3 -m venv "${APP}/.venv"
 fi
-run "${APP}/.venv/bin/pip" install -q --upgrade pip
-run "${APP}/.venv/bin/pip" install -q -r "${APP}/requirements.txt"
+run "${APP}/.venv/bin/pip" install -q --upgrade pip </dev/null
+run "${APP}/.venv/bin/pip" install -q -r "${APP}/requirements.txt" </dev/null
 
 echo "[4/7] .env + права"
 if [ ! -f "${APP}/.env" ]; then
@@ -66,9 +66,17 @@ if [ ! -f "${APP}/.env" ]; then
 fi
 
 # Секрети можна покласти у ~/server.env (поза git) — скрипт перенесе непорожні
-# ключі в .env. Зручно для `-WithEnv`-подібних оновлень без ручного nano.
-ENV_SRC="${ENV_SRC:-$HOME/server.env}"
-if [ -f "${ENV_SRC}" ]; then
+# ключі в .env. Під sudo $HOME вказує на /root, тому шукаємо ще й у домашній
+# папці SUDO_USER.
+if [ -z "${ENV_SRC:-}" ]; then
+  for candidate in "$HOME/server.env" "/home/${SUDO_USER:-}/server.env" "/root/server.env"; do
+    if [ -f "${candidate}" ]; then
+      ENV_SRC="${candidate}"
+      break
+    fi
+  done
+fi
+if [ -f "${ENV_SRC:-/nonexistent}" ]; then
   echo "    переносю значення з ${ENV_SRC}"
   run python3 - "${APP}/.env" "${ENV_SRC}" <<'PY'
 import pathlib
@@ -109,10 +117,15 @@ run cp "${APP}/deploy/coupon-bot.service" "/etc/systemd/system/${SERVICE}.servic
 run systemctl daemon-reload
 
 echo "[6/7] швидка перевірка БД перед стартом"
-if as_app "${APP}/.venv/bin/python" "${APP}/check_db.py" >/dev/null 2>&1; then
+CHECK_ENV="BOT_TOKEN=123456789:SELFTEST-0000000000000000000000000 ADMIN_IDS=11111"
+CHECK_ENV="${CHECK_ENV} DATABASE_URL=sqlite+aiosqlite:///./_selftest_deploy.db"
+# </dev/null — дочірній Python не повинен «з'їсти» решту скрипту, якщо його
+# запустили потоком stdin (ssh 'sudo -S bash -s' < update.sh).
+if as_app sh -c "cd '${APP}' && env ${CHECK_ENV} '${APP}/.venv/bin/python' '${APP}/check_db.py'" \
+    </dev/null >"${LOG_DIR}/selfcheck-check_db.log" 2>&1; then
   echo "    check_db.py: OK"
 else
-  echo "    !!! check_db.py не пройшов — сервіс все одно стартує, перевір: sudo -u ${U} ${APP}/.venv/bin/python ${APP}/check_db.py"
+  echo "    !!! check_db.py не пройшов — сервіс все одно стартує, докладно: ${LOG_DIR}/selfcheck-check_db.log"
 fi
 run rm -f "${APP}/_db_report.txt" "${APP}/_svc_report.txt" "${APP}/_ui_report.txt" "${APP}/_admin_report.txt"
 
@@ -124,3 +137,5 @@ if [ "${DRY_RUN}" != "1" ]; then
 fi
 echo
 echo "Логи: journalctl -u ${SERVICE} -f"
+# Маркер успішного оновлення для зовнішнього драйвера/CI.
+echo "UPDATE_DONE"
