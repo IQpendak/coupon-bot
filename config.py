@@ -72,8 +72,17 @@ class Settings(BaseSettings):
     ADMITAD_API_BASE_URL: str = "https://api.admitad.com"
     ADMITAD_TOKEN_PATH: str = "/token/"
     ADMITAD_COUPONS_PATH: str = "/coupons/website/{website_id}/"
+    # Запасний ендпоінт: ``/coupons/website/{id}/`` видає лише ті купони, які
+    # Admitad схвалив конкретно для вашого майданчика (їх може бути 0), а
+    # загальна стрічка ``/coupons/`` — завжди щось дає. Якщо основний шлях
+    # повернув порожньо, клієнт автоматично пробує запасний.
+    ADMITAD_FALLBACK_COUPONS_PATH: str = "/coupons/"
+    # необов'язковий регіон запиту (UA, PL, ...); порожньо — як вирішить API
+    ADMITAD_REGION: str = ""
     ADMITAD_GRANT_TYPE: Literal["client_credentials", "refresh_token"] = "client_credentials"
-    ADMITAD_SCOPE: str = "coupons advcampaigns_for_website"
+    # ``coupons_for_website`` обов'язковий для /coupons/website/{id}/ — без нього
+    # Admitad відповідає 403 "insufficient scope"
+    ADMITAD_SCOPE: str = "coupons coupons_for_website advcampaigns_for_website"
     ADMITAD_LANG: str = "uk"
     ADMITAD_PAGE_SIZE: int = Field(default=100, ge=1, le=1000)
     # захист від нескінченного циклу пагінації
@@ -124,6 +133,8 @@ class Settings(BaseSettings):
         "ADMITAD_API_BASE_URL",
         "ADMITAD_TOKEN_PATH",
         "ADMITAD_COUPONS_PATH",
+        "ADMITAD_FALLBACK_COUPONS_PATH",
+        "ADMITAD_REGION",
         "ADMITAD_GRANT_TYPE",
         "ADMITAD_SCOPE",
         "ADMITAD_LANG",
@@ -288,13 +299,25 @@ class Settings(BaseSettings):
 
     # ------------------------------- Admitad --------------------------------
     @property
+    def admitad_needs_website_id(self) -> bool:
+        """Чи потрібен ``ADMITAD_WEBSITE_ID`` для поточного шаблону ендпоінта.
+
+        Admitad видає купони двома шляхами:
+        ``/coupons/website/{website_id}/`` (потрібен ID майданчика і scope
+        ``coupons_for_website``) або загальний ``/coupons/`` (scope ``coupons``).
+        Тому вимога до ID виводиться з шаблону, а не жорстко.
+        """
+        return "{website_id}" in self.ADMITAD_COUPONS_PATH
+
+    @property
     def admitad_is_configured(self) -> bool:
         """Чи достатньо креденшелів для запитів до Admitad API."""
         required = [
             self.ADMITAD_CLIENT_ID,
             self.ADMITAD_CLIENT_SECRET,
-            self.ADMITAD_WEBSITE_ID,
         ]
+        if self.admitad_needs_website_id:
+            required.append(self.ADMITAD_WEBSITE_ID)
         if self.ADMITAD_GRANT_TYPE == "refresh_token":
             required.append(self.ADMITAD_REFRESH_TOKEN)
         return all(required)
@@ -304,8 +327,9 @@ class Settings(BaseSettings):
         required: dict[str, str] = {
             "ADMITAD_CLIENT_ID": self.ADMITAD_CLIENT_ID,
             "ADMITAD_CLIENT_SECRET": self.ADMITAD_CLIENT_SECRET,
-            "ADMITAD_WEBSITE_ID": self.ADMITAD_WEBSITE_ID,
         }
+        if self.admitad_needs_website_id:
+            required["ADMITAD_WEBSITE_ID"] = self.ADMITAD_WEBSITE_ID
         if self.ADMITAD_GRANT_TYPE == "refresh_token":
             required["ADMITAD_REFRESH_TOKEN"] = self.ADMITAD_REFRESH_TOKEN
         missing = [name for name, value in required.items() if not value]
@@ -313,7 +337,9 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "Не заповнено налаштування Admitad: "
                 + ", ".join(missing)
-                + ". Додайте їх у .env (зразок — .env.example)."
+                + ". Додайте їх у .env (зразок — .env.example). Якщо у вашому "
+                  "акаунті немає прав coupons_for_website, використайте "
+                  "ADMITAD_COUPONS_PATH=/coupons/ — тоді ADMITAD_WEBSITE_ID не потрібен."
             )
 
     @property
@@ -329,9 +355,25 @@ class Settings(BaseSettings):
     @property
     def admitad_coupons_url(self) -> str:
         """Ендпоінт списку купонів конкретного майданчика."""
+        return self.admitad_url_for_path(self.ADMITAD_COUPONS_PATH)
+
+    @property
+    def admitad_fallback_coupons_url(self) -> str:
+        """Запасний ендпоінт (порожній рядок, якщо fallback вимкнено)."""
+        if not self.ADMITAD_FALLBACK_COUPONS_PATH.strip():
+            return ""
+        if self.ADMITAD_FALLBACK_COUPONS_PATH == self.ADMITAD_COUPONS_PATH:
+            return ""
+        return self.admitad_url_for_path(self.ADMITAD_FALLBACK_COUPONS_PATH)
+
+    def admitad_url_for_path(self, path: str) -> str:
+        """Будує повний URL з довільного шаблону шляху купонного ендпоінта."""
+        template = (path or "").strip() or "/coupons/"
+        if "{website_id}" not in template:
+            return f"{self.admitad_api_base}{template}"
         return (
             f"{self.admitad_api_base}"
-            f"{self.ADMITAD_COUPONS_PATH.format(website_id=self.ADMITAD_WEBSITE_ID)}"
+            f"{template.format(website_id=self.ADMITAD_WEBSITE_ID)}"
         )
 
     @property

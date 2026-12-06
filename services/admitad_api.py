@@ -358,6 +358,8 @@ class AdmitadClient:
         self._token_lock = asyncio.Lock()
         self._closed = False
         self._pagination_complete = True
+        # URL, з якого фактично прийшли купони (основний або запасний)
+        self.active_coupons_url = ""
 
     # ---------------------------------------------------------------- lifecycle
     @property
@@ -578,28 +580,15 @@ class AdmitadClient:
                     return int(value)
         return None
 
-    async def fetch_raw_coupons(
-        self,
-        *,
-        extra_params: Mapping[str, Any] | None = None,
-        page_size: int | None = None,
+    async def _fetch_pages(
+        self, url: str, base_params: dict[str, Any], limit: int
     ) -> tuple[list[dict[str, Any]], int]:
-        """Читає всі сторінки ендпоінта купонів: ``(сирі_записи, кількість_сторінок)``.
+        """Читає всі сторінки одного ендпоінта: ``(сирі_записи, сторінки)``.
 
         Пагінація класична для Admitad — ``offset``/``limit``; зупиняємось, коли
         отримали ``count`` записів, коли сторінка порожня або коли вона
-        коротша за ``limit``.
-        Кількість сторінок обмежена ``ADMITAD_MAX_PAGES``.
+        коротша за ``limit``. Кількість сторінок обмежена ``ADMITAD_MAX_PAGES``.
         """
-        url = self._settings.admitad_coupons_url
-        limit = int(page_size or self._settings.ADMITAD_PAGE_SIZE)
-        base_params: dict[str, Any] = {"limit": limit, "offset": 0, "format": "json"}
-        if self._settings.ADMITAD_LANG:
-            base_params["lang"] = self._settings.ADMITAD_LANG
-        if extra_params:
-            base_params.update(extra_params)
-
-        self._pagination_complete = True
         collected: list[dict[str, Any]] = []
         pages = 0
         offset = 0
@@ -626,6 +615,47 @@ class AdmitadClient:
                 "Admitad: обірвано пагінацію на ліміті ADMITAD_MAX_PAGES=%s",
                 self._settings.ADMITAD_MAX_PAGES,
             )
+
+        return collected, pages
+
+    async def fetch_raw_coupons(
+        self,
+        *,
+        extra_params: Mapping[str, Any] | None = None,
+        page_size: int | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Читає всі сторінки ендпоінта купонів: ``(сирі_записи, кількість_сторінок)``.
+
+        Якщо основний ендпоінт (напр. ``/coupons/website/{id}/``) повернув
+        порожньо, автоматично пробується запасний ``ADMITAD_FALLBACK_COUPONS_PATH``
+        — зазвичай загальна стрічка ``/coupons/``. Це рятує бота від порожньої
+        бази, коли Admitad ще не схвалив купони для майданчика.
+        """
+        limit = int(page_size or self._settings.ADMITAD_PAGE_SIZE)
+        base_params: dict[str, Any] = {"limit": limit, "offset": 0, "format": "json"}
+        if self._settings.ADMITAD_LANG:
+            base_params["lang"] = self._settings.ADMITAD_LANG
+        if self._settings.ADMITAD_REGION:
+            base_params["region"] = self._settings.ADMITAD_REGION
+        if extra_params:
+            base_params.update(extra_params)
+
+        self._pagination_complete = True
+        primary_url = self._settings.admitad_coupons_url
+        collected, pages = await self._fetch_pages(primary_url, base_params, limit)
+        self.active_coupons_url = primary_url
+
+        if not collected:
+            fallback_url = self._settings.admitad_fallback_coupons_url
+            if fallback_url:
+                logger.warning(
+                    "Admitad: %s повернув 0 купонів — використовується запасний %s",
+                    primary_url,
+                    fallback_url,
+                )
+                collected, pages = await self._fetch_pages(fallback_url, base_params, limit)
+                if collected:
+                    self.active_coupons_url = fallback_url
 
         return collected, pages
 

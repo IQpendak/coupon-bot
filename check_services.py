@@ -111,12 +111,18 @@ def check(condition: bool, label: str) -> None:
         print(f"  [FAIL] {label}")
 
 
-def build_settings(base_url: str, *, website_id: str = "42") -> Settings:
+def build_settings(
+    base_url: str,
+    *,
+    website_id: str = "42",
+    coupons_path: str = "/coupons/website/{website_id}/",
+) -> Settings:
     """Налаштування, що вказують на локальний фейковий API."""
     return Settings(
         ADMITAD_CLIENT_ID="cid",
         ADMITAD_CLIENT_SECRET="csecret",
         ADMITAD_WEBSITE_ID=website_id,
+        ADMITAD_COUPONS_PATH=coupons_path,
         ADMITAD_API_BASE_URL=base_url,
         ADMITAD_PAGE_SIZE=2,
         ADMITAD_MAX_RETRIES=0,
@@ -193,11 +199,65 @@ API_COUPONS: list[dict[str, Any]] = [
 ]
 
 
+# Реальна форма відповіді GET /coupons/ (без ID майданчика): бренд у
+# ``campaign.name``, посилання у ``campaign.site_url``, категорії списком,
+# VIP-прапорець — ``exclusive``, дата в ISO, лічильник у ``_meta``.
+REAL_SHAPE_COUPONS: list[dict[str, Any]] = [
+    {
+        "id": 90001,
+        "name": "Знижка 20% на все",
+        "description": "Діє на весь асортимент",
+        "coupon": "REAL20",
+        "discount": "20%",
+        "exclusive": False,
+        "campaign": {"id": 777, "name": "iHerb", "site_url": "https://www.iherb.com"},
+        "categories": [{"id": 4, "name": "Health"}],
+        "date_end": "2099-12-14T23:59:00",
+    },
+    {
+        "id": 90002,
+        "name": "Ексклюзивний промокод 35%",
+        "coupon": "REALEXCL",
+        "discount": "35%",
+        "exclusive": True,
+        "campaign": {"id": 778, "name": "Foxtrot", "site_url": "https://www.foxtrot.com.ua"},
+        "categories": [{"id": 9, "name": "Electronics"}, {"id": 12, "name": "Home"}],
+        "date_end": "2099-11-01T23:59:00",
+    },
+    {
+        "id": 90003,
+        "name": "Купон без кода — за посиланням",
+        "discount": "15%",
+        "campaign": {"id": 779, "name": "Modnytsia", "site_url": "https://modnytsia.com"},
+        "categories": [{"id": 3, "name": "Одяг"}],
+        "date_end": "2099-10-10T12:00:00",
+    },
+    {
+        "id": 90004,
+        "name": "Минулорічна акція",
+        "coupon": "REALOLD",
+        "discount": "50%",
+        "campaign": {"id": 780, "name": "OldShop", "site_url": "https://old.example"},
+        "date_end": "2019-01-01T00:00:00",
+    },
+    {
+        "id": 90005,
+        "name": "Без дати закінчення",
+        "coupon": "REALNODATE",
+        "discount": "25%",
+        "campaign": {"id": 781, "name": "EverGreen", "site_url": "https://evergreen.example"},
+        "categories": [],
+    },
+]
+
+
 class FakeAdmitadAPI:
-    """Локальний двійник ендпоінтів ``/token/`` та ``/coupons/website/{id}/``."""
+    """Локальний двійник ендпоінтів ``/token/``, ``/coupons/website/{id}/``
+    та загального ``/coupons/`` (формат ``_meta`` + ``results``)."""
 
     def __init__(self, coupons: list[dict[str, Any]], *, reject_first_token: bool = True) -> None:
         self.coupons = coupons
+        self.general_coupons: list[dict[str, Any]] = []
         self.reject_first_token = reject_first_token
         self.token_calls = 0
         self.token_params: dict[str, Any] = {}
@@ -209,6 +269,7 @@ class FakeAdmitadAPI:
         app = web.Application()
         app.router.add_post("/token/", self._handle_token)
         app.router.add_get("/coupons/website/{website_id}/", self._handle_coupons)
+        app.router.add_get("/coupons/", self._handle_general_coupons)
         self._app = app
 
     async def start(self) -> None:
@@ -250,13 +311,37 @@ class FakeAdmitadAPI:
             return web.json_response({"error": "invalid_token"}, status=401)
 
         self.last_query = dict(request.query)
+        offset = int(request.query.get("offset", "0"))
+        limit = int(request.query.get("limit", "100"))
+
+        if request.match_info["website_id"] == "0":
+            # імитація «майданчик є, але купонів для нього ще не схвалили»
+            return web.json_response(
+                {"_meta": {"count": 0, "limit": limit, "offset": offset}, "results": []}
+            )
         if request.match_info["website_id"] != "42":
             return web.json_response({"error": "unknown website"}, status=404)
 
+        return web.json_response(
+            {"count": len(self.coupons), "data": self.coupons[offset : offset + limit]}
+        )
+
+    async def _handle_general_coupons(self, request: web.Request) -> web.Response:
+        """Ендпоінт ``GET /coupons/``: відповідь у реальному форматі Admitad."""
+        self.coupon_calls += 1
+        auth = request.headers.get("Authorization", "")
+        token = auth.removeprefix("Bearer ").strip()
+        if not token or (self.reject_first_token and token == "t1"):
+            return web.json_response({"error": "invalid_token"}, status=401)
+
+        self.last_query = dict(request.query)
         offset = int(request.query.get("offset", "0"))
         limit = int(request.query.get("limit", "100"))
         return web.json_response(
-            {"count": len(self.coupons), "data": self.coupons[offset : offset + limit]}
+            {
+                "_meta": {"count": len(self.general_coupons)},
+                "results": self.general_coupons[offset : offset + limit],
+            }
         )
 
 
@@ -335,8 +420,9 @@ async def check_admitad_sync(api: FakeAdmitadAPI) -> None:
         check(first.vip_flagged == 3, f"авто-VIP позначено {first.vip_flagged} купони")
         check(api.token_calls == 2, f"токен: 1 видача + 1 через HTTP 401 = {api.token_calls}")
         check(
-            api.token_params.get("scope") == "coupons advcampaigns_for_website",
-            "scope у запиті за токеном",
+            api.token_params.get("scope")
+            == "coupons coupons_for_website advcampaigns_for_website",
+            "scope у запиті за токеном (включно з coupons_for_website)",
         )
         check(
             api.last_query.get("limit") == "2" and api.last_query.get("offset") == "4",
@@ -405,6 +491,111 @@ async def check_admitad_sync(api: FakeAdmitadAPI) -> None:
 
     report = await run_coupon_sync(settings)
     check(report is not None and report.accepted == 3, "run_coupon_sync() — готова точка входу")
+
+
+# --------------------------------------------------------------------------- #
+#  2b. Загальний ендпоінт GET /coupons/ (реальний формат Admitad)
+# --------------------------------------------------------------------------- #
+
+async def check_general_endpoint(api: FakeAdmitadAPI) -> None:
+    """Перевірка шляху ``ADMITAD_COUPONS_PATH=/coupons/`` без ID майданчика."""
+    print("\n[2b] Реальний формат GET /coupons/ (_meta + results, campaign.categories)")
+
+    general = build_settings(api.base_url, website_id="", coupons_path="/coupons/")
+    website = build_settings(api.base_url)
+    check(general.admitad_needs_website_id is False, "для /coupons/ ID майданчика не потрібен")
+    check(website.admitad_needs_website_id is True, "для /coupons/website/{}/ ID майданчика потрібен")
+    check(general.admitad_is_configured is True, "порожній ADMITAD_WEBSITE_ID допустимий для /coupons/")
+    check(
+        general.admitad_coupons_url.endswith("/coupons/"),
+        f"URL ендпоінта: {general.admitad_coupons_url}",
+    )
+
+    flat = normalize_admitad_coupon(REAL_SHAPE_COUPONS[1])
+    check(flat is not None and flat["brand_name"] == "Foxtrot", "campaign.name -> brand_name")
+    check(
+        flat is not None and flat["goto_link"] == "https://www.foxtrot.com.ua",
+        "campaign.site_url -> goto_link",
+    )
+    check(flat is not None and flat["category"] == "Electronics", "categories[] -> category")
+    check(flat is not None and flat["is_vip"] is True, "exclusive -> is_vip")
+
+    api.general_coupons = list(REAL_SHAPE_COUPONS)
+    client = AdmitadClient(general)
+    try:
+        report = await client.fetch_and_sync_coupons()
+    finally:
+        await client.close()
+    print(f"    report: {report.summary()}")
+
+    check(report.pages == 3, f"пагінація за '_meta.count': pages={report.pages}")
+    check(report.fetched == 5, f"прочитано 5 записів: fetched={report.fetched}")
+    check(report.accepted == 4, "4 прийнято (прострочений відфільтровано)")
+    check(report.inserted == 4 and report.updated == 0, f"вставлено 4: +{report.inserted}")
+    check(report.vip_flagged == 1, f"exclusive => 1 VIP-купон: {report.vip_flagged}")
+    check(report.hidden_missing >= 3, f"купони попереднього проходу приховано: {report.hidden_missing}")
+
+    async with session_scope() as session:
+        check(await get_coupon_by_admitad_id(session, "90004") is None, "прострочений не збережено")
+        real = await get_coupon_by_admitad_id(session, "90002")
+        check(
+            real is not None
+            and real.brand_name == "Foxtrot"
+            and real.category == "Electronics"
+            and real.goto_link == "https://www.foxtrot.com.ua"
+            and real.is_vip is True,
+            "полями campaign/categories/exclusive мапнуться у колонки",
+        )
+        check(
+            real is not None and real.date_end is not None and real.date_end.year == 2099,
+            f"ISO-дата '2099-11-01T23:59:00' розпізнана: {getattr(real, 'date_end', None)}",
+        )
+        nodate = await get_coupon_by_admitad_id(session, "90005")
+        check(nodate is not None and nodate.date_end is None, "купон без date_end збережено")
+        nocoded = await get_coupon_by_admitad_id(session, "90003")
+        check(nocoded is not None and nocoded.promocode is None, "купон без кода збережено")
+        check(await count_coupons(session) == 4, f"активних купонів після sync: 4")
+
+
+# --------------------------------------------------------------------------- #
+#  2c. Auto-fallback: порожній website-ендпоінт => загальна стрічка
+# --------------------------------------------------------------------------- #
+
+async def check_endpoint_fallback(api: FakeAdmitadAPI) -> None:
+    """Якщо `/coupons/website/{id}/` повертає 0 — беремо `/coupons/`."""
+    print("\n[2c] Auto-fallback на ADMITAD_FALLBACK_COUPONS_PATH")
+
+    empty_site = build_settings(api.base_url, website_id="0")
+    check(
+        empty_site.admitad_fallback_coupons_url.endswith("/coupons/"),
+        "fallback URL побудовано",
+    )
+    no_fallback = Settings(
+        ADMITAD_CLIENT_ID="cid",
+        ADMITAD_CLIENT_SECRET="csecret",
+        ADMITAD_WEBSITE_ID="0",
+        ADMITAD_API_BASE_URL=api.base_url,
+        ADMITAD_FALLBACK_COUPONS_PATH="",
+    )
+    check(no_fallback.admitad_fallback_coupons_url == "", "порожній рядок вимикає fallback")
+
+    api.general_coupons = list(REAL_SHAPE_COUPONS)
+    client = AdmitadClient(empty_site)
+    try:
+        report = await client.fetch_and_sync_coupons()
+        used_url = client.active_coupons_url
+    finally:
+        await client.close()
+    print(f"    report: {report.summary()}")
+    print(f"    source: {used_url}")
+
+    check(used_url.endswith("/coupons/"), "дані взято з запасного ендпоінта")
+    check(report.fetched == 5 and report.accepted == 4, f"fallback віддав {report.fetched} записів")
+    check(report.inserted == 0 and report.updated == 4, f"купони [2b] оновлено, а не продубльовано: ~{report.updated}")
+    check(report.hidden_missing == 0, "немає хибного приховування")
+
+    async with session_scope() as session:
+        check(await count_coupons(session) == 4, f"у БД досі 4 активні купони: {await count_coupons(session)}")
 
 
 # --------------------------------------------------------------------------- #
@@ -521,6 +712,8 @@ async def main() -> int:
     try:
         print(f"\nФейковий Admitad API запущено: {api.base_url}")
         await check_admitad_sync(api)
+        await check_general_endpoint(api)
+        await check_endpoint_fallback(api)
     finally:
         await api.stop()
 
