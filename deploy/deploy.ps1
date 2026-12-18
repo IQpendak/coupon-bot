@@ -41,12 +41,16 @@ function Invoke-Remote {
     param([string]$Command, [switch]$Sudo, [switch]$Shell)
     if ($Shell) {
         $Command = $Command.Replace("`r`n", "`n")
+        $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Command))
+        $remoteCommand = "bash -c 'printf %s $encodedCommand | base64 -d | bash -s'"
         if ($Sudo -and $script:SudoPassword) {
-            $payload = $script:SudoPassword + "`n" + $Command
-            return ($payload | & $ssh @sshCommon $dest "sudo -S -p '' bash -s")
+            $payload = $script:SudoPassword + "`n"
+            return ($payload | & $ssh @sshCommon $dest "sudo -S -p '' $remoteCommand")
         }
-        $prefix = if ($Sudo) { 'sudo -n bash -s' } else { 'bash -s' }
-        return ($Command | & $ssh @sshCommon $dest $prefix)
+        if ($Sudo) {
+            return (& $ssh @sshCommon $dest "sudo -n $remoteCommand")
+        }
+        return (& $ssh @sshCommon $dest $remoteCommand)
     }
     if ($Sudo -and $script:SudoPassword) {
         # -t не використовуємо, бо stdin зайнятий паролем
@@ -129,33 +133,12 @@ visudo -cf /tmp/coupon-bot-deploy.sudoers
 install -o root -g root -m 440 /tmp/coupon-bot-deploy.sudoers /etc/sudoers.d/coupon-bot-deploy
 rm -f /tmp/coupon-bot-deploy.sudoers
 echo '    sudoers: OK'
-if [ -f /opt/coupon-bot/.env ] && python3 - /opt/coupon-bot/.env <<'PY'
-from pathlib import Path
-import sys
-
-env_file = Path(sys.argv[1])
-lines = env_file.read_text(encoding="utf-8").splitlines()
-changed = False
-found = False
-for index, line in enumerate(lines):
-    key, separator, value = line.partition("=")
-    if separator and key.strip() == "ADMITAD_FALLBACK_COUPONS_PATH":
-        found = True
-        if value.strip().strip("\"'") != "":
-            lines[index] = f"{key}="
-            changed = True
-if not found:
-    lines.append("ADMITAD_FALLBACK_COUPONS_PATH=")
-    changed = True
-if not changed:
-    raise SystemExit(1)
-env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-PY
-then
-  echo '    fallback Admitad очищено в серверному .env'
+if [ -f /opt/coupon-bot/.env ]; then
+  python3 /opt/coupon-bot/deploy/disable_admitad_fallback.py /opt/coupon-bot/.env
   systemctl restart coupon-bot
 fi
 "@
+if ($LASTEXITCODE -ne 0) { throw 'не вдалося налаштувати sudoers або вимкнути fallback Admitad' }
 
 if ($WithEnv) {
     Write-Host '==> Кладаю .env на місце і перезапускаю сервіс' -ForegroundColor Yellow
