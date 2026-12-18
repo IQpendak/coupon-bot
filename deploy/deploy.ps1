@@ -64,8 +64,18 @@ if (-not $tcp.TcpTestSucceeded) {
 }
 
 Write-Host '==> Перевіряю sudo на сервері' -ForegroundColor Cyan
-& $ssh @sshCommon $dest 'sudo -n true' 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) {
+$previousErrorActionPreference = $ErrorActionPreference
+try {
+    # ssh returns a non-zero exit code (and writes stderr) when sudo needs a password.
+    $ErrorActionPreference = 'Continue'
+    & $ssh @sshCommon $dest 'sudo -n true' 2>$null | Out-Null
+    $sudoCheckExitCode = $LASTEXITCODE
+}
+finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+}
+
+if ($sudoCheckExitCode -ne 0) {
     Write-Host '    sudo потребує пароля — введи пароль користувача сервера (запит один раз).' -ForegroundColor Yellow
     $secure = Read-Host '    sudo password' -AsSecureString
     $ptr = [Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($secure)
