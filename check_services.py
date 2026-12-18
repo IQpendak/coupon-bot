@@ -117,6 +117,7 @@ def build_settings(
     *,
     website_id: str = "42",
     coupons_path: str = "/coupons/website/{website_id}/",
+    fallback_path: str = "",
 ) -> Settings:
     """Налаштування, що вказують на локальний фейковий API."""
     return Settings(
@@ -124,6 +125,7 @@ def build_settings(
         ADMITAD_CLIENT_SECRET="csecret",
         ADMITAD_WEBSITE_ID=website_id,
         ADMITAD_COUPONS_PATH=coupons_path,
+        ADMITAD_FALLBACK_COUPONS_PATH=fallback_path,
         ADMITAD_API_BASE_URL=base_url,
         ADMITAD_PAGE_SIZE=2,
         ADMITAD_MAX_RETRIES=0,
@@ -582,14 +584,13 @@ async def check_general_endpoint(api: FakeAdmitadAPI) -> None:
 # --------------------------------------------------------------------------- #
 
 async def check_endpoint_fallback(api: FakeAdmitadAPI) -> None:
-    """Якщо `/coupons/website/{id}/` повертає 0 — беремо `/coupons/`."""
+    """Перевіряє fallback лише коли його явно налаштовано."""
     print("\n[2c] Auto-fallback на ADMITAD_FALLBACK_COUPONS_PATH")
 
-    empty_site = build_settings(api.base_url, website_id="0")
-    check(
-        empty_site.admitad_fallback_coupons_url.endswith("/coupons/"),
-        "fallback URL побудовано",
-    )
+    default_site = build_settings(api.base_url, website_id="0")
+    check(default_site.admitad_fallback_coupons_url == "", "fallback вимкнений за замовчуванням")
+    empty_site = build_settings(api.base_url, website_id="0", fallback_path="/coupons/")
+    check(empty_site.admitad_fallback_coupons_url.endswith("/coupons/"), "fallback URL побудовано")
     no_fallback = Settings(
         ADMITAD_CLIENT_ID="cid",
         ADMITAD_CLIENT_SECRET="csecret",
@@ -616,6 +617,32 @@ async def check_endpoint_fallback(api: FakeAdmitadAPI) -> None:
 
     async with session_scope() as session:
         check(await count_coupons(session) == 4, f"у БД досі 4 активні купони: {await count_coupons(session)}")
+        session.add(
+            Coupon(
+                admitad_id="MANUAL_KEEP",
+                brand_name="ManualShop",
+                title="Ручна пропозиція",
+                goto_link="https://example.com/manual",
+                is_active=True,
+            )
+        )
+        await session.commit()
+
+    client = AdmitadClient(no_fallback)
+    try:
+        empty_report = await client.fetch_and_sync_coupons()
+    finally:
+        await client.close()
+    check(
+        empty_report.hidden_missing == 4,
+        f"порожня сайтова стрічка приховала старі купони: {empty_report.hidden_missing}",
+    )
+    async with session_scope() as session:
+        check(await count_coupons(session) == 1, "ручний запис лишився активним")
+        check(
+            (await get_coupon_by_admitad_id(session, "90001")) is not None,
+            "прихований купон залишився в історії",
+        )
 
 
 # --------------------------------------------------------------------------- #

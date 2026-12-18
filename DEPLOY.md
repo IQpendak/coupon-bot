@@ -134,6 +134,57 @@ sudo -u couponbot .venv/bin/python -c "import sqlite3;sqlite3.connect('/opt/coup
 | купони «не оновлюються» | планувальник не запущений? у логах має бути `Планувальник запущено (tz=…)` і дві задачі |
 | юзери не отримали розсилку | вони заблокували бота — дивіться звіт `⛔ Заблокували бота: N` |
 
+### 8.1 Купонів мало чи немає: що саме видає Admitad
+
+Бот читає купони з `ADMITAD_COUPONS_PATH`. Запасний
+`ADMITAD_FALLBACK_COUPONS_PATH` (наприклад, `/coupons/`) вимкнений за
+замовчуванням, бо загальна стрічка може містити пропозиції, не схвалені для
+вашого майданчика. Якщо його явно налаштовано, перехід на fallback буде видно в
+лозі. Коли сайтова стрічка успішно порожня і fallback вимкнений, старі числові
+ID купонів Admitad приховуються, а записи лишаються в історії БД.
+
+Щоб побачити, що реально доступно акаунту, виконай на сервері:
+
+```bash
+cd /opt/coupon-bot && sudo -u couponbot BOT_ENV_FILE=/opt/coupon-bot/.env \
+  .venv/bin/python - <<'PY'
+import asyncio, os
+from config import get_settings
+from services.admitad_api import AdmitadAPIError, AdmitadClient
+
+async def main():
+    s = get_settings()
+    c = AdmitadClient(s)
+    for label, url in (("основний", s.admitad_coupons_url),
+                       ("запасний", s.admitad_fallback_coupons_url)):
+        if not url:
+            continue
+        try:
+            raw, pages = await c._fetch_pages(url, {"limit": 100, "offset": 0, "format": "json"}, 100)
+            with_code = sum(1 for r in raw if r.get("coupon") or r.get("code"))
+            print(f"{label:9} {url}\n          записів={len(raw)} сторінок={pages} з кодом={with_code}")
+        except AdmitadAPIError as e:
+            print(f"{label:9} {url}\n          HTTP {e.status}: {e.payload}")
+    await c.close()
+
+asyncio.run(main())
+PY
+```
+
+Інтерпретація:
+
+| Результат | Що це означає |
+| --- | --- |
+| `403 insufficient scope: coupons_for_website` | у `ADMITAD_SCOPE` не вистачає `coupons_for_website` — випиши його (типовий `ADMITAD_SCOPE` вже містить) |
+| `404` на основному | `ADMITAD_WEBSITE_ID` не числовий/невірний — візьми `PID…` з кабінету Admitad |
+| `записів=0` на основному, `>0` на запасному | загальна стрічка має пропозиції поза сайтом; бот використовує їх лише якщо fallback задано в `.env` |
+| `з кодом=0` у запасній стрічці | так і має бути: `/coupons/` не містить тексту промокода (`is_tracking_promo_code: false`). Коди дає лише ендпоінт майданчика |
+
+Тобто якщо хочеш, щоб у боті були **саме промокоди**, а не лише «знижка за
+посиланням», потрібно в кабінеті Admitad додати сайт/майданчик і подати заявку
+на купони для нього — тоді `/coupons/website/{PID}/` почне віддавати записи з
+полем `coupon`, і бот підхопить їх без змін у коді.
+
 ## 9. Доступ до репозиторію (git)
 
 Репозиторій: <https://github.com/IQpendak/coupon-bot>, гілка `main`, реліз —

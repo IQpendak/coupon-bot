@@ -5,7 +5,7 @@
   <img alt="Python" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-blue?logo=python&logoColor=white">
   <img alt="aiogram" src="https://img.shields.io/badge/aiogram-3.34-blueviolet?logo=telegram">
   <img alt="SQLAlchemy" src="https://img.shields.io/badge/SQLAlchemy-2.0%20async-red">
-  <img alt="Checks" src="https://img.shields.io/badge/self--checks-369-brightgreen">
+  <img alt="Checks" src="https://img.shields.io/badge/self--checks-404-brightgreen">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
@@ -16,7 +16,7 @@
 > ✅ Працює без налаштування Admitad: бот показує те, що вже є в БД, а купони
 > з'являться після заповнення `ADMITAD_*` у `.env`.
 >
-> ✅ 369 самоперевірок проходять **без інтернету й без секретів**:
+> ✅ 404 самоперевірки проходять **без інтернету й без секретів**:
 > `python check_db.py && python check_services.py && python check_ui.py && python check_admin.py`
 
 ---
@@ -122,10 +122,13 @@ python main.py
 | Змінна | Опис |
 | --- | --- |
 | `ADMITAD_CLIENT_ID`, `ADMITAD_CLIENT_SECRET` | креденшели з кабінету Admitad → API |
-| `ADMITAD_WEBSITE_ID` | ID майданчика, для якого видаються промокоди |
+| `ADMITAD_WEBSITE_ID` | ID майданчика (у кабінеті — `PID…`); потрібен для `/coupons/website/{website_id}/` |
 | `ADMITAD_GRANT_TYPE` | `client_credentials` (типово) або `refresh_token` |
 | `ADMITAD_REFRESH_TOKEN` | потрібен лише для `refresh_token` |
-| `ADMITAD_SCOPE` | права токена, типово `coupons advcampaigns_for_website` |
+| `ADMITAD_SCOPE` | права токена, типово `coupons coupons_for_website advcampaigns_for_website` (без `coupons_for_website` ендпоінт майданчика дає 403) |
+| `ADMITAD_COUPONS_PATH` | основний ендпоінт купонів, типово `/coupons/website/{website_id}/` |
+| `ADMITAD_FALLBACK_COUPONS_PATH` | необов'язковий запасний ендпоінт; типово вимкнений (задайте `/coupons/` лише якщо потрібні загальні пропозиції) |
+| `ADMITAD_REGION` | необов'язковий регіон акцій (`UA`, `PL`, …) |
 | `ADMITAD_LANG` | мова відповідей API (`uk`) |
 | `ADMITAD_PAGE_SIZE`, `ADMITAD_MAX_PAGES` | розмір і максимальна кількість сторінок пагінації |
 | `ADMITAD_MAX_RETRIES`, `ADMITAD_RETRY_BACKOFF`, `ADMITAD_REQUEST_TIMEOUT` | повтори запитів і таймаут |
@@ -177,35 +180,57 @@ python main.py
 | Скрипт | Перевірок | Що перевіряє |
 | --- | --- | --- |
 | `check_db.py` | 43 | схеми, реєстрацію юзера, `grant_vip()` і накопичення днів, upsert купонів, пошук (у т.ч. кирилицею), категорії, статистику, платіжі й унікальність `charge_id` |
-| `check_services.py` | 52 | реальний HTTP до **локального фейкового Admitad** (`aiohttp.web`): OAuth2, кеш токена й повтор на `401`, пагінацію, фільтрацію прострочених/відхилених, правило авто-VIP, приховування й видалення, налаштування планувальника |
+| `check_services.py` | 87 | реальний HTTP до **локального фейкового Admitad** (`aiohttp.web`): OAuth2, кеш токена й повтор на `401`, пагінацію `offset`/`limit`, обидва ендпоінти (`/coupons/website/{id}/` і `/coupons/` з `_meta`+`results`), fallback лише за явного налаштування, мапінг `campaign.name`/`categories[]`/`exclusive`, фільтрацію прострочених/неактивних, правило авто-VIP, приховування й видалення, налаштування планувальника |
 | `check_ui.py` | 194 | справжній `Dispatcher` + `Bot` із сесією-«записувачем»: тексти, клавіатури, пагінацію, FSM пошуку, картки VIP/без-VIP, параметри інвойса (`provider_token == ""`, `XTR`, один `LabeledPrice`), `pre_checkout_query`, нарахування VIP, дублі платежів |
 | `check_admin.py` | 80 | фільтр `IsAdmin`, статистику на реальних даних, ручну синхронізацію (успіх/помилка API/нештатна помилка), розсилку на 33 юзерів з блокуваннями та `Retry-After`, скасування, а також збірку `main.py` |
 
-Разом **369 перевірок**, у CI проганяються на Python 3.11 і 3.12.
+Разом **404 перевірки**, у CI проганяються на Python 3.11 і 3.12.
 
 ## 🔑 Як підключити Admitad API
 
-1. Кабінет Admitad → **Інструменти → API / інтеграції** → створити додаток
-   (потрібні права `coupons` та `advcampaigns_for_website`).
-2. Скопіювати `client_id` / `client_secret` і ID майданчика у `.env`:
-   `ADMITAD_CLIENT_ID`, `ADMITAD_CLIENT_SECRET`, `ADMITAD_WEBSITE_ID`.
+1. Кабінет Admitad → **Інструменти → API / інтеграції** → створити додаток.
+   Потрібні права `coupons`, **`coupons_for_website`** та
+   `advcampaigns_for_website` — саме їх запитує типовий `ADMITAD_SCOPE`.
+   Без `coupons_for_website` ендпоінт майданчика відповідає
+   `403 {"error_description": "insufficient scope: coupons_for_website"}`.
+2. Скопіювати `client_id` / `client_secret` і **ID майданчика** (у кабінеті
+   підписаний як `PID…`) у `.env`: `ADMITAD_CLIENT_ID`,
+   `ADMITAD_CLIENT_SECRET`, `ADMITAD_WEBSITE_ID`.
 3. Перезапустити бота (або натиснути `🔄 Оновити базу Admitad зараз` в `/admin`).
+
+### Два джерела купонів і чому вони різняться
+
+| Ендпоінт | Що містить | Умова |
+| --- | --- | --- |
+| `/coupons/website/{website_id}/` | купони, схвалені **для вашого майданчика**; тільки вони несуть **текст промокода** (`coupon`/`code`) | `ADMITAD_WEBSITE_ID` + scope `coupons_for_website`; поки Admitad нічого не схвалив — `count: 0` |
+| `/coupons/` | загальна стрічка акцій акаунта: бренд, знижка, посилання | scope `coupons`; полів `coupon`/`code` **немає** (`is_tracking_promo_code: false`) |
+
+Бот спершу питає основний ендпоінт (`ADMITAD_COUPONS_PATH`), а якщо той поверне
+**0 записів**, переходить на запасний лише якщо `ADMITAD_FALLBACK_COUPONS_PATH`
+задано явно. За замовчуванням загальна стрічка вимкнена, бо її пропозиції можуть
+бути не схвалені для майданчика. Якщо сайтова стрічка успішно повернула 0 записів
+і fallback вимкнено, старі числові ID купонів Admitad ховаються, але лишаються в
+історії. Щоб бот показував загальні акції, явно задай `/coupons/` у fallback.
 
 Що робить бот під час синхронізації:
 
 ```
 POST /token/                     → access_token (кешується, оновлюється заздалегідь і по 401)
-GET  /coupons/website/{id}/      → пагінація offset/limit (ADMITAD_PAGE_SIZE × ADMITAD_MAX_PAGES)
-   ↓ нормалізація: brand.name/category.name → колонки, відсікання status=rejected
+GET  ADMITAD_COUPONS_PATH        → пагінація offset/limit (ADMITAD_PAGE_SIZE × ADMITAD_MAX_PAGES)
+   ↓ 0 записів → fallback лише якщо ADMITAD_FALLBACK_COUPONS_PATH задано
+   ↓ нормалізація: brand.name / campaign.name → brand_name, categories[] → category,
+     campaign.site_url → goto_link, exclusive → is_vip, відсікання неактивних status/flags
    ↓ фільтр: date_end < now → не зберігаємо
-   ↓ авто-VIP: знижка ≥ 30% або ключове слово
+   ↓ авто-VIP: знижка ≥ VIP_MIN_DISCOUNT_PERCENT або ключове слово
 upsert: нові — вставляються, наявні — оновлюються (is_active модерації не чіпається)
 приховування: чого немає у видачі API → is_active = False (історія лишається)
 видалення: прострочені давніше за COUPON_DELETE_GRACE_DAYS
 ```
 
-> 🔒 Захист від «зчищення»: якщо API повернув **порожній** список, приховування
-> пропускається — тимчасова помилка Admitad не сховає всю базу.
+> Якщо API-помилка сталася або пагінацію не вдалося завершити, синхронізація
+> зупиняється без масового приховування. Успішна порожня сайтова стрічка з
+> вимкненим fallback навмисно ховає старі купони Admitad; ручні/non-numeric записи
+> не зачіпаються.
 
 ## ⭐ Оплата через Telegram Stars
 

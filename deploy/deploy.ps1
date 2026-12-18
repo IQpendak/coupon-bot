@@ -40,6 +40,7 @@ if ($WithEnv -and -not (Test-Path $localEnv)) { throw "-WithEnv: локальн�
 function Invoke-Remote {
     param([string]$Command, [switch]$Sudo, [switch]$Shell)
     if ($Shell) {
+        $Command = $Command.Replace("`r`n", "`n")
         if ($Sudo -and $script:SudoPassword) {
             $payload = $script:SudoPassword + "`n" + $Command
             return ($payload | & $ssh @sshCommon $dest "sudo -S -p '' bash -s")
@@ -128,6 +129,26 @@ visudo -cf /tmp/coupon-bot-deploy.sudoers
 install -o root -g root -m 440 /tmp/coupon-bot-deploy.sudoers /etc/sudoers.d/coupon-bot-deploy
 rm -f /tmp/coupon-bot-deploy.sudoers
 echo '    sudoers: OK'
+if [ -f /opt/coupon-bot/.env ] && python3 - /opt/coupon-bot/.env <<'PY'
+from pathlib import Path
+import sys
+
+env_file = Path(sys.argv[1])
+lines = env_file.read_text(encoding="utf-8").splitlines()
+changed = False
+for index, line in enumerate(lines):
+    key, separator, value = line.partition("=")
+    if separator and key.strip() == "ADMITAD_FALLBACK_COUPONS_PATH" and value.strip() == "/coupons/":
+        lines[index] = f"{key}="
+        changed = True
+if not changed:
+    raise SystemExit(1)
+env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+then
+  echo '    вимкнено старий загальний fallback Admitad'
+  systemctl restart coupon-bot
+fi
 "@
 
 if ($WithEnv) {
@@ -142,5 +163,5 @@ systemctl restart coupon-bot
 }
 
 Write-Host '==> Стан сервісу' -ForegroundColor Cyan
-Invoke-Remote -Command 'systemctl is-active coupon-bot; systemctl show coupon-bot -p ActiveEnterTimestamp; test -f /opt/coupon-bot/.env && echo ".env: заповнено рядків: \$(grep -c . /opt/coupon-bot/.env)"'
+Invoke-Remote -Command 'systemctl is-active coupon-bot; systemctl show coupon-bot -p ActiveEnterTimestamp'
 Write-Host "Готово. Логи: ssh -i `"$KeyPath`" -p $Port $dest `"journalctl -u coupon-bot -n 100 --no-pager`"" -ForegroundColor Green

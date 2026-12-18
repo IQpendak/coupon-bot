@@ -72,11 +72,9 @@ class Settings(BaseSettings):
     ADMITAD_API_BASE_URL: str = "https://api.admitad.com"
     ADMITAD_TOKEN_PATH: str = "/token/"
     ADMITAD_COUPONS_PATH: str = "/coupons/website/{website_id}/"
-    # Запасний ендпоінт: ``/coupons/website/{id}/`` видає лише ті купони, які
-    # Admitad схвалив конкретно для вашого майданчика (їх може бути 0), а
-    # загальна стрічка ``/coupons/`` — завжди щось дає. Якщо основний шлях
-    # повернув порожньо, клієнт автоматично пробує запасний.
-    ADMITAD_FALLBACK_COUPONS_PATH: str = "/coupons/"
+    # Загальна стрічка може містити пропозиції, не схвалені для майданчика,
+    # тому запасний ендпоінт вимкнений. Увімкнути його можна явно через .env.
+    ADMITAD_FALLBACK_COUPONS_PATH: str = ""
     # необов'язковий регіон запиту (UA, PL, ...); порожньо — як вирішить API
     ADMITAD_REGION: str = ""
     ADMITAD_GRANT_TYPE: Literal["client_credentials", "refresh_token"] = "client_credentials"

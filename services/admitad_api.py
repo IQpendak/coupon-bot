@@ -659,9 +659,8 @@ class AdmitadClient:
         """Читає всі сторінки ендпоінта купонів: ``(сирі_записи, кількість_сторінок)``.
 
         Якщо основний ендпоінт (напр. ``/coupons/website/{id}/``) повернув
-        порожньо, автоматично пробується запасний ``ADMITAD_FALLBACK_COUPONS_PATH``
-        — зазвичай загальна стрічка ``/coupons/``. Це рятує бота від порожньої
-        бази, коли Admitad ще не схвалив купони для майданчика.
+        порожньо, запасний ``ADMITAD_FALLBACK_COUPONS_PATH`` пробується лише
+        коли його явно налаштовано.
         """
         limit = int(page_size or self._settings.ADMITAD_PAGE_SIZE)
         base_params: dict[str, Any] = {"limit": limit, "offset": 0, "format": "json"}
@@ -782,10 +781,26 @@ class AdmitadClient:
                     report.hidden_missing,
                 )
             elif missing and not fresh_ids:
-                logger.warning(
-                    "Admitad: API повернув 0 купонів — приховування пропущено, "
-                    "щоб не сховати всю базу через помилку API"
+                empty_site_feed = (
+                    report.fetched == 0
+                    and self.active_coupons_url == self._settings.admitad_coupons_url
+                    and not self._settings.admitad_fallback_coupons_url
                 )
+                if empty_site_feed:
+                    site_ids = [admitad_id for admitad_id in missing if admitad_id.isdecimal()]
+                    report.hidden_missing = await set_coupons_active_by_admitad_ids(
+                        session, site_ids, False, now=moment
+                    )
+                    logger.info(
+                        "Admitad: сайтова стрічка порожня, резервний ендпоінт вимкнений; "
+                        "приховано %s старих купонів",
+                        report.hidden_missing,
+                    )
+                else:
+                    logger.warning(
+                        "Admitad: API повернув 0 купонів — приховування пропущено, "
+                        "щоб не сховати всю базу через помилку API"
+                    )
 
         report.hidden_expired = await deactivate_expired_coupons(session, now=moment)
 
