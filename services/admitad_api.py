@@ -5,7 +5,8 @@
        (``POST /token/``, ``grant_type=client_credentials`` за замовчуванням) і
        кешує його, оновлюючи заздалегідь або у відповідь на ``401``.
     2. ``fetch_and_sync_coupons()`` читає ``GET /coupons/website/{id}/``
-       по сторінках (``offset``/``limit``), відфільтровує прострочені,
+       по сторінках (``offset``/``limit``), відфільтровує прострочені та явно
+       неактивні купони,
        застосовує правило авто-VIP та зберігає купони через upsert.
     3. Купони, яких немає у відповіді API, приховуються (``is_active=False``),
        а остаточно видалення прострочених робить ``COUPON_DELETE_GRACE_DAYS``.
@@ -56,8 +57,23 @@ __all__ = [
 
 # HTTP-статуси, при яких має сенс повторити запит
 _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-# статуси модерації Admitad, за якими купон показувати в боті не можна
-_REJECTED_STATUSES = frozenset({"rejected", "declined", "banned", "archive", "archived", "trash"})
+# Стани Admitad, за якими купон уже не можна показувати в боті.
+_UNAVAILABLE_STATUSES = frozenset(
+    {
+        "rejected",
+        "declined",
+        "banned",
+        "archive",
+        "archived",
+        "trash",
+        "expired",
+        "disabled",
+        "inactive",
+        "invalid",
+        "removed",
+        "deleted",
+    }
+)
 _PERCENT_RE = re.compile(r"(\d{1,3})\s*%")
 _BARE_NUMBER_RE = re.compile(r"^\s*(\d{1,3})\s*$")
 _DEFAULT_TOKEN_TTL_SECONDS = 3600
@@ -138,6 +154,21 @@ def _pick(raw: Mapping[str, Any], *keys: str) -> Any:
     return None
 
 
+def _is_admitad_coupon_unavailable(raw: Mapping[str, Any]) -> bool:
+    status = _pick(raw, "status", "moderate_status", "state")
+    if isinstance(status, str) and status.strip().lower() in _UNAVAILABLE_STATUSES:
+        return True
+
+    false_values = {"0", "false", "no", "off", "inactive", "disabled", "expired", "invalid"}
+    for key in ("is_active", "active", "is_valid", "valid", "enabled", "is_enabled"):
+        value = _pick(raw, key)
+        if value is False or (isinstance(value, (int, float)) and value == 0):
+            return True
+        if isinstance(value, str) and value.strip().lower() in false_values:
+            return True
+    return False
+
+
 def _pick_category(raw: Mapping[str, Any]) -> Any:
     """Категорія купона: рядок, вкладений словник або список ``[{name: ...}]``.
 
@@ -182,8 +213,7 @@ def normalize_admitad_coupon(raw: Mapping[str, Any]) -> dict[str, Any] | None:
     if admitad_id in (None, ""):
         return None
 
-    status = _pick(raw, "status", "moderate_status", "state")
-    if isinstance(status, str) and status.strip().lower() in _REJECTED_STATUSES:
+    if _is_admitad_coupon_unavailable(raw):
         return None
 
     flat: dict[str, Any] = {
@@ -298,6 +328,7 @@ class SyncReport:
     updated: int = 0
     vip_flagged: int = 0
     hidden_missing: int = 0
+    hidden_invalid: int = 0
     hidden_expired: int = 0
     deleted_expired: int = 0
     pagination_complete: bool = True
@@ -312,7 +343,7 @@ class SyncReport:
         return (
             f"fetched={self.fetched} accepted={self.accepted} "
             f"+{self.inserted}/~{self.updated} vip={self.vip_flagged} "
-            f"hidden={self.hidden_missing + self.hidden_expired} "
+            f"hidden={self.hidden_missing + self.hidden_invalid + self.hidden_expired} "
             f"deleted={self.deleted_expired} skipped={self.skipped_invalid + self.skipped_expired} "
             f"pages={self.pages} {self.duration_seconds:.1f}s"
         )
@@ -358,6 +389,7 @@ class AdmitadClient:
         self._token_lock = asyncio.Lock()
         self._closed = False
         self._pagination_complete = True
+        self._unavailable_admitad_ids: set[str] = set()
         # URL, з якого фактично прийшли купони (основний або запасний)
         self.active_coupons_url = ""
 
@@ -681,13 +713,22 @@ class AdmitadClient:
 
         coupons: list[Coupon] = []
         filtered_out = 0
+        self._unavailable_admitad_ids = set()
         for raw in raw_items:
+            if isinstance(raw, Mapping) and _is_admitad_coupon_unavailable(raw):
+                admitad_id = _pick(raw, "id", "coupon_id", "code_id")
+                if admitad_id not in (None, ""):
+                    self._unavailable_admitad_ids.add(str(admitad_id).strip())
+                filtered_out += 1
+                continue
+
             flat = normalize_admitad_coupon(raw)
             coupon = coupon_from_admitad(flat) if flat is not None else None
             if coupon is None:
                 filtered_out += 1
                 continue
             if not include_expired and coupon.date_end is not None and coupon.date_end <= moment:
+                self._unavailable_admitad_ids.add(coupon.admitad_id)
                 filtered_out += 1
                 continue
             # правило авто-VIP: знижка >= VIP_MIN_DISCOUNT_PERCENT або ключове слово
@@ -716,6 +757,11 @@ class AdmitadClient:
         report.inserted = stats.inserted
         report.updated = stats.updated
         report.skipped_invalid += stats.skipped
+
+        if self._unavailable_admitad_ids:
+            report.hidden_invalid = await set_coupons_active_by_admitad_ids(
+                session, self._unavailable_admitad_ids, False, now=moment
+            )
 
         # купони, яких Admitad більше не віддає, приховуємо (історія залишається)
         fresh_ids = {coupon.admitad_id for coupon in coupons}

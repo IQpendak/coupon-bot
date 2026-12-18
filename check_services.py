@@ -81,6 +81,7 @@ from database.requests import (  # noqa: E402
     get_user_by_tg_id,
     register_user,
     search_coupons,
+    set_coupon_active,
     set_vip,
 )
 from services.admitad_api import (  # noqa: E402
@@ -372,6 +373,14 @@ def check_parsing_rules() -> None:
     check(flat is not None and flat["brand_name"] == "Rozetka", "вкладений brand -> brand_name")
     check(flat is not None and flat["promocode"] == "TEN", "поле coupon -> promocode")
     check(normalize_admitad_coupon(API_COUPONS[4]) is None, "status=rejected відфільтровано")
+    check(
+        normalize_admitad_coupon({**API_COUPONS[0], "status": "disabled"}) is None,
+        "status=disabled відфільтровано",
+    )
+    check(
+        normalize_admitad_coupon({**API_COUPONS[0], "is_active": False}) is None,
+        "is_active=false відфільтровано",
+    )
 
     big = apply_vip_rules(
         {"title": "Сейл 40%", "discount": None, "description": None, "brand_name": "X"},
@@ -477,6 +486,17 @@ async def check_admitad_sync(api: FakeAdmitadAPI) -> None:
             check(changed is not None and changed.discount == "15", "поле discount оновлено")
             check(await get_coupon_by_admitad_id(session, "MANUAL") is None, "давній купон видалено")
             check(await count_coupons(session) == 3, "активних купонів після другого проходу: 3")
+
+        # Навіть якщо єдиний запис API явно вимкнений, відповідний купон треба сховати.
+        api.coupons = [{**API_COUPONS[0], "status": "disabled"}]
+        third = await client.fetch_and_sync_coupons()
+        check(third.accepted == 0 and third.hidden_invalid == 1, "явно вимкнений купон приховано")
+        async with session_scope() as session:
+            disabled = await get_coupon_by_admitad_id(session, "5001")
+            check(disabled is not None and disabled.is_active is False, "disabled купон більше не активний")
+            if disabled is not None:
+                await set_coupon_active(session, int(disabled.id), True)
+        api.coupons = [item for item in API_COUPONS if item["id"] != 5006]
 
         bad_client = AdmitadClient(build_settings(api.base_url, website_id="999"))
         try:
