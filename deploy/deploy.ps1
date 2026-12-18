@@ -136,17 +136,23 @@ import sys
 env_file = Path(sys.argv[1])
 lines = env_file.read_text(encoding="utf-8").splitlines()
 changed = False
+found = False
 for index, line in enumerate(lines):
     key, separator, value = line.partition("=")
-    if separator and key.strip() == "ADMITAD_FALLBACK_COUPONS_PATH" and value.strip() == "/coupons/":
-        lines[index] = f"{key}="
-        changed = True
+    if separator and key.strip() == "ADMITAD_FALLBACK_COUPONS_PATH":
+        found = True
+        if value.strip().strip("\"'") != "":
+            lines[index] = f"{key}="
+            changed = True
+if not found:
+    lines.append("ADMITAD_FALLBACK_COUPONS_PATH=")
+    changed = True
 if not changed:
     raise SystemExit(1)
 env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
 then
-  echo '    вимкнено старий загальний fallback Admitad'
+  echo '    fallback Admitad очищено в серверному .env'
   systemctl restart coupon-bot
 fi
 "@
