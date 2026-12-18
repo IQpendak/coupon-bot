@@ -468,6 +468,10 @@ async def check_admitad_sync(api: FakeAdmitadAPI) -> None:
                 )
             )
             await session.commit()
+            returning = await get_coupon_by_admitad_id(session, "5001")
+            check(returning is not None, "купон 5001 знайдено перед повторною синхронізацією")
+            if returning is not None:
+                await set_coupon_active(session, int(returning.id), False)
 
         # API прибрав купон 5006 та змінив умову по 5001
         api.coupons = [item for item in API_COUPONS if item["id"] != 5006]
@@ -486,6 +490,10 @@ async def check_admitad_sync(api: FakeAdmitadAPI) -> None:
             check(gone is not None and gone.is_active is False, "купон, що зник з API, приховано")
             changed = await get_coupon_by_admitad_id(session, "5001")
             check(changed is not None and changed.discount == "15", "поле discount оновлено")
+            check(
+                changed is not None and changed.is_active is True,
+                "купон, що повернувся у видачу API, знову активний",
+            )
             check(await get_coupon_by_admitad_id(session, "MANUAL") is None, "давній купон видалено")
             check(await count_coupons(session) == 3, "активних купонів після другого проходу: 3")
 

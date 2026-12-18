@@ -646,13 +646,14 @@ def _coupon_payload(item: Coupon | Mapping[str, Any] | None) -> Coupon | None:
 
 
 def _apply_coupon_changes(target: Coupon, source: Coupon, *, now: datetime | None = None) -> None:
-    """Копіює актуальні поля з ``source`` у ``target``.
+    """Копіює актуальні поля з ``source`` у ``target`` та активує купон з API.
 
-    Поле ``is_active`` навмисно не чіпається: рішення адміна приховати купон не
-    повинне скидатися черговою синхронізацією з Admitad.
+    Якщо Admitad знову повернув купон, прихований через попередню відсутність,
+    його потрібно знову показувати.
     """
     for field in _SYNC_FIELDS:
         setattr(target, field, getattr(source, field))
+    target.is_active = True
     target.updated_at = now or utcnow()
 
 
